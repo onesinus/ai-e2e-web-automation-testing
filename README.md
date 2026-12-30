@@ -2,6 +2,12 @@
 
 **A local-first, app-agnostic end-to-end testing workbench for web apps: build deterministic tests visually, or describe a goal in plain English and let an LLM drive a real browser until it proves the result.**
 
+📦 **Published on npm:** [`ai-e2e-web-automation-testing`](https://www.npmjs.com/package/ai-e2e-web-automation-testing) — install and run it in one command:
+
+```powershell
+npx ai-e2e-web-automation-testing
+```
+
 [![npm version](https://img.shields.io/npm/v/ai-e2e-web-automation-testing?logo=npm&logoColor=white)](https://www.npmjs.com/package/ai-e2e-web-automation-testing)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Node.js 22.13+](https://img.shields.io/badge/Node.js-22.13%2B-5FA04E?logo=nodedotjs&logoColor=white)
@@ -29,6 +35,8 @@
 ---
 
 ## Quick start
+
+**Install from npm:** https://www.npmjs.com/package/ai-e2e-web-automation-testing
 
 Requires **Node.js 22.13+** (uses the built-in `node:sqlite`; developed on Node 24). No Docker, no database server, no global install.
 
