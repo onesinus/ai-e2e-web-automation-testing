@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Activity, ArrowLeft, Camera, CheckCircle2, Clock, Download, ExternalLink, FileArchive, ListChecks,
+  Activity, ArrowLeft, Camera, CheckCircle2, Clock, Download, ExternalLink, FileArchive, FileText, ListChecks,
   RefreshCw, RotateCcw, Sparkles, Square, Terminal, XCircle, AlertTriangle, Ban, Loader2, Info,
 } from 'lucide-react';
 import type { Application, E2ETest, Run, RunStatus } from '@shared/schema';
-import { api, artifactUrl, formatDuration, formatTime, timeAgo } from '../api';
+import { api, artifactUrl, formatDuration, formatTime, runReportUrl, runsReportUrl, timeAgo } from '../api';
 import { ConfirmModal, PageLoader, StatusBadge, useToast } from '../components/ui';
 
 const ACTIVE: RunStatus[] = ['queued', 'running'];
@@ -57,6 +57,7 @@ export function RunsPage({ navigate }: { navigate: (path: string) => void }) {
           <div className="page-sub">Every execution is recorded with step timings, logs, screenshots and a Playwright trace on failure.</div>
         </div>
         <div className="header-actions">
+          <a className="btn" href={runsReportUrl(filter)} download title={`Download a PDF report of the ${filter === 'all' ? 'all' : filter} runs`}><FileText size={14} /> Download report</a>
           <button className="btn" onClick={load}><RefreshCw size={14} /> Refresh</button>
           <button className="btn btn-primary" onClick={() => navigate('/tests')}><ListChecks size={15} /> Go to tests</button>
         </div>
@@ -201,6 +202,7 @@ export function RunDetailPage({ id, navigate }: { id: string; navigate: (path: s
           )}
           {trace && <button className="btn" onClick={openTrace}><ExternalLink size={14} /> Open trace viewer</button>}
           {trace && <a className="btn" href={artifactUrl(run.id, trace)} download><Download size={14} /> Trace</a>}
+          <a className="btn" href={runReportUrl(run.id)} download title="Download a shareable PDF report of this run"><FileText size={14} /> Download PDF report</a>
         </div>
       </div>
 

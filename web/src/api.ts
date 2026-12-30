@@ -90,6 +90,9 @@ export interface LlmSettingsPayload {
 }
 
 export const artifactUrl = (runId: string, file: string) => `/api/artifacts/${runId}/${encodeURIComponent(file)}`;
+export const runReportUrl = (runId: string) => `/api/runs/${encodeURIComponent(runId)}/report.pdf`;
+export const runsReportUrl = (view: 'all' | 'passed' | 'failed' | 'active' = 'all') =>
+  `/api/reports/runs.pdf?view=${encodeURIComponent(view)}`;
 
 export function formatDuration(ms: number): string {
   if (!ms) return '—';

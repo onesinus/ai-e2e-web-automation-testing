@@ -267,6 +267,7 @@ If a form login times out, the run fails with the Playwright error and a trace/s
   npx playwright show-trace data/artifacts/<runId>/trace.zip
   ```
 - Logs capture console errors, page errors and failed network requests, and lines are coloured by status.
+- **PDF reports**: every run has a **Download PDF report** button that produces a self-contained A4 PDF (status banner, run details, test definition or AI prompt, step timings and errors, embedded screenshots, and logs) — ready to download and share. On the **Runs** page, **Download report** exports the currently filtered run list (all / passed / failed / active) as a summary PDF with pass-rate stats. Reports are rendered on demand with the bundled Playwright Chromium, so no extra dependencies or cloud service are needed.
 
 ---
 
@@ -277,6 +278,7 @@ All endpoints are under `http://127.0.0.1:4173/api`:
 - `GET/POST/PUT/DELETE /applications`, `/auth-profiles`, `/secrets`, `/tests`
 - `POST /tests/:id/duplicate`, `GET /tests/:id/export`, `POST /tests/import`
 - `GET /runs?testId=&limit=`, `GET /runs/:id`, `POST /runs { testId }`, `POST /runs/:id/cancel`, `POST /runs/:id/open-trace`
+- `GET /runs/:id/report.pdf` — single-run PDF report; `GET /reports/runs.pdf?view=all|passed|failed|active&testId=&applicationId=&limit=` — run history summary PDF
 - `GET /artifacts/:runId/:file`
 - `GET/PUT /settings` — runner concurrency and LLM `llmProvider` / `llmModel` / `llmBaseUrl`; the API key is write-only via `llmApiKey`, and the response reports `llmApiKeyConfigured` instead
 - `POST /settings/test-llm` — sends a tiny test prompt using the supplied values plus the saved key when none is supplied (does not change saved settings)
@@ -317,6 +319,7 @@ src/
     db.ts              node:sqlite schema, migrations, row mappers (E2E_DATA_DIR overrides data/)
     vault.ts           DPAPI / AES-GCM encryption for passwords, secrets & LLM key
     runner-worker.ts   Isolated child process that executes one run (manual or AI) and flushes live progress
+    report.ts          HTML → PDF report templates (single run + run history) rendered with Playwright Chromium
   scheduler.ts         Queue, concurrency limit, cancellation, retries hand-off
 web/src/
   App.tsx, api.ts, styles.css

@@ -13,6 +13,7 @@ import { decrypt, encrypt } from './vault.ts';
 import { cancelRun, enqueueRun, pump, recoverInterruptedRuns } from '../scheduler.ts';
 import { LocatorSchema, StepSchema, type E2ETest } from '../shared/schema.ts';
 import { chatCompletion, validateLlmConfig, type LlmConfig } from '../engine/llm.ts';
+import { buildRunReportHtml, buildRunsReportHtml, renderHtmlToPdf, reportFilename, type ReportView } from './report.ts';
 
 const app = Fastify({ logger: false, bodyLimit: 5 * 1024 * 1024 });
 const now = () => new Date().toISOString();
@@ -379,6 +380,52 @@ app.post('/api/runs/:id/cancel', async (req) => {
   const { id } = req.params as { id: string };
   if (!cancelRun(id)) throw httpError(400, 'Run is not active');
   return rowToRun(row('SELECT * FROM runs WHERE id = ?', id)!);
+});
+
+app.get('/api/runs/:id/report.pdf', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const r = row('SELECT * FROM runs WHERE id = ?', id);
+  if (!r) throw httpError(404, 'Run not found');
+  const run = rowToRun(r);
+  try {
+    const pdf = await renderHtmlToPdf(buildRunReportHtml(run, ARTIFACTS_DIR));
+    const date = (run.startedAt ?? run.finishedAt ?? now()).slice(0, 10);
+    const filename = reportFilename(run.testName, `${date}-${run.id.slice(0, 8)}`);
+    return reply
+      .type('application/pdf')
+      .header('Content-Disposition', `attachment; filename="${filename}"`)
+      .header('Content-Length', String(pdf.length))
+      .send(pdf);
+  } catch (err) {
+    throw httpError(500, `Could not generate PDF report: ${err instanceof Error ? err.message : String(err)}`);
+  }
+});
+
+// Run history report: same filters as the Runs page (view + test/application), rendered as one shareable PDF.
+app.get('/api/reports/runs.pdf', async (req, reply) => {
+  const { view: rawView, testId, applicationId, limit } = req.query as Record<string, string | undefined>;
+  const view: ReportView = rawView === 'passed' || rawView === 'failed' || rawView === 'active' ? rawView : 'all';
+  const where: string[] = [];
+  const params: SQLInputValue[] = [];
+  if (testId) { where.push('test_id = ?'); params.push(testId); }
+  if (applicationId) { where.push('application_id = ?'); params.push(applicationId); }
+  if (view === 'passed') { where.push("status = 'passed'"); }
+  else if (view === 'failed') { where.push("status IN ('failed', 'error')"); }
+  else if (view === 'active') { where.push("status IN ('queued', 'running')"); }
+  const cap = Math.max(1, Math.min(200, Number(limit) || 100));
+  const sql = `SELECT * FROM runs ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY rowid DESC LIMIT ?`;
+  const runs = rows(sql, ...params, cap).map(rowToRun);
+  try {
+    const pdf = await renderHtmlToPdf(buildRunsReportHtml(runs, view, now()));
+    const filename = reportFilename(`run-history-${view}`, now().slice(0, 10));
+    return reply
+      .type('application/pdf')
+      .header('Content-Disposition', `attachment; filename="${filename}"`)
+      .header('Content-Length', String(pdf.length))
+      .send(pdf);
+  } catch (err) {
+    throw httpError(500, `Could not generate PDF report: ${err instanceof Error ? err.message : String(err)}`);
+  }
 });
 
 app.post('/api/runs/:id/open-trace', async (req) => {
