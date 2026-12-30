@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "prestart": "node scripts/ensure-web.mjs",
     "start": "tsx src/server/index.ts",
-    "test:smoke": "tsx scripts/smoke.ts"
+    "test:smoke": "tsx scripts/smoke.ts",
+    "test:ai": "tsx scripts/smoke-ai.ts"
   },
   "dependencies": {
     "@fastify/static": "^8.2.0",

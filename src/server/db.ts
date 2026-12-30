@@ -3,7 +3,9 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Application, AuthProfile, E2ETest, Run, StepResult } from '../shared/schema.ts';
 
-export const DATA_DIR = path.resolve(process.cwd(), 'data');
+export const DATA_DIR = process.env.E2E_DATA_DIR
+  ? path.resolve(process.env.E2E_DATA_DIR)
+  : path.resolve(process.cwd(), 'data');
 export const ARTIFACTS_DIR = path.join(DATA_DIR, 'artifacts');
 export const DB_PATH = path.join(DATA_DIR, 'e2e.db');
 
@@ -61,6 +63,9 @@ CREATE TABLE IF NOT EXISTS tests (
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   application_id TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'manual',
+  prompt TEXT NOT NULL DEFAULT '',
+  max_steps INTEGER NOT NULL DEFAULT 20,
   steps_json TEXT NOT NULL DEFAULT '[]',
   variables_json TEXT NOT NULL DEFAULT '{}',
   timeout_ms INTEGER NOT NULL DEFAULT 60000,
@@ -104,6 +109,11 @@ CREATE INDEX IF NOT EXISTS idx_runs_test ON runs(test_id);
 const authColumns = (db.prepare('PRAGMA table_info(auth_profiles)').all() as Array<{ name: string }>).map((c) => c.name);
 if (!authColumns.includes('form_username')) db.exec('ALTER TABLE auth_profiles ADD COLUMN form_username TEXT');
 if (!authColumns.includes('form_password_enc')) db.exec('ALTER TABLE auth_profiles ADD COLUMN form_password_enc TEXT');
+
+const testColumns = (db.prepare('PRAGMA table_info(tests)').all() as Array<{ name: string }>).map((c) => c.name);
+if (!testColumns.includes('mode')) db.exec("ALTER TABLE tests ADD COLUMN mode TEXT NOT NULL DEFAULT 'manual'");
+if (!testColumns.includes('prompt')) db.exec("ALTER TABLE tests ADD COLUMN prompt TEXT NOT NULL DEFAULT ''");
+if (!testColumns.includes('max_steps')) db.exec('ALTER TABLE tests ADD COLUMN max_steps INTEGER NOT NULL DEFAULT 20');
 
 const parse = <T>(json: string | null | undefined, fallback: T): T => {
   if (!json) return fallback;
@@ -151,6 +161,9 @@ export function rowToTest(r: Row): E2ETest {
   return {
     id: str(r.id), name: str(r.name), description: str(r.description),
     applicationId: str(r.application_id),
+    mode: str(r.mode) === 'ai' ? 'ai' : 'manual',
+    prompt: str(r.prompt),
+    maxSteps: num(r.max_steps) || 20,
     steps: parse(r.steps_json as string, []),
     variables: parse(r.variables_json as string, {}),
     timeoutMs: num(r.timeout_ms) || 60000,

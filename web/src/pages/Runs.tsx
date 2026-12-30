@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity, ArrowLeft, Camera, CheckCircle2, Clock, Download, ExternalLink, FileArchive, ListChecks,
-  RefreshCw, RotateCcw, Square, Terminal, XCircle, AlertTriangle, Ban, Loader2, Info,
+  RefreshCw, RotateCcw, Sparkles, Square, Terminal, XCircle, AlertTriangle, Ban, Loader2, Info,
 } from 'lucide-react';
 import type { Application, E2ETest, Run, RunStatus } from '@shared/schema';
 import { api, artifactUrl, formatDuration, formatTime, timeAgo } from '../api';
@@ -98,7 +98,10 @@ export function RunsPage({ navigate }: { navigate: (path: string) => void }) {
                   <tr key={run.id} className="clickable" onClick={() => navigate(`/runs/${run.id}`)}>
                     <td><StatusBadge status={run.status} /></td>
                     <td>
-                      <div className="cell-main">{run.testName}</div>
+                      <div className="cell-main row" style={{ gap: 6 }}>
+                        {run.testName}
+                        {run.testSnapshot?.mode === 'ai' && <span className="badge badge-purple"><Sparkles size={10} /> AI</span>}
+                      </div>
                       {run.error && run.status !== 'passed' && <div className="cell-sub truncate" style={{ maxWidth: 420 }}>{run.error}</div>}
                     </td>
                     <td className="muted">{run.applicationName}</td>
@@ -161,16 +164,17 @@ export function RunDetailPage({ id, navigate }: { id: string; navigate: (path: s
   };
 
   const cancelled = run.status === 'cancelled';
+  const isAi = run.testSnapshot?.mode === 'ai';
   const bannerIcon = run.status === 'passed' ? <CheckCircle2 size={22} />
     : run.status === 'failed' ? <XCircle size={22} />
     : run.status === 'error' ? <AlertTriangle size={22} />
     : run.status === 'cancelled' ? <Ban size={22} />
     : <Loader2 size={22} className="spin" />;
-  const bannerTitle = run.status === 'passed' ? 'Test passed'
-    : run.status === 'failed' ? 'Test failed'
+  const bannerTitle = run.status === 'passed' ? (isAi ? 'AI test passed' : 'Test passed')
+    : run.status === 'failed' ? (isAi ? 'AI test failed' : 'Test failed')
     : run.status === 'error' ? 'Run error'
     : run.status === 'cancelled' ? 'Run cancelled'
-    : run.status === 'running' ? (cancelled ? 'Stopping…' : 'Running test…')
+    : run.status === 'running' ? (cancelled ? 'Stopping…' : isAi ? 'AI is driving the browser…' : 'Running test…')
     : 'Queued — waiting for an available worker';
 
   return (
@@ -206,11 +210,11 @@ export function RunDetailPage({ id, navigate }: { id: string; navigate: (path: s
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
           <div className="card">
             <div className="section-head" style={{ padding: '14px 16px 0' }}>
-              <h2><ListChecks size={16} /> Steps <span className="faint" style={{ fontWeight: 400 }}>({run.stepResults.length})</span></h2>
+              <h2>{isAi ? <Sparkles size={16} /> : <ListChecks size={16} />} {isAi ? 'Agent actions' : 'Steps'} <span className="faint" style={{ fontWeight: 400 }}>({run.stepResults.length}{isAi && run.testSnapshot?.maxSteps ? ` / max ${run.testSnapshot.maxSteps}` : ''})</span></h2>
             </div>
             {run.stepResults.length === 0 ? (
               <div className="empty" style={{ padding: '36px 20px' }}>
-                {active ? <><Loader2 size={20} className="spin" /><p style={{ marginTop: 8 }}>{run.status === 'queued' ? 'Queued — the run will start shortly.' : 'Executing the first step…'}</p></> : <p>No step results were recorded.</p>}
+                {active ? <><Loader2 size={20} className="spin" /><p style={{ marginTop: 8 }}>{run.status === 'queued' ? 'Queued — the run will start shortly.' : isAi ? 'The AI is reading the page and deciding the first action…' : 'Executing the first step…'}</p></> : <p>No step results were recorded.</p>}
               </div>
             ) : (
               <div style={{ marginTop: 8 }}>
@@ -279,6 +283,7 @@ export function RunDetailPage({ id, navigate }: { id: string; navigate: (path: s
           <div className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <h3 className="card-title"><Info size={15} /> Run details</h3>
             <div className="kv"><span className="k">Run ID</span><span className="mono small">{run.id.slice(0, 8)}</span></div>
+            <div className="kv"><span className="k">Mode</span><span>{isAi ? 'AI prompt — dynamic' : 'Manual steps'}</span></div>
             <div className="kv"><span className="k">Trigger</span><span>{run.trigger}</span></div>
             <div className="kv"><span className="k">Started</span><span className="small">{formatTime(run.startedAt)}</span></div>
             <div className="kv"><span className="k">Finished</span><span className="small">{formatTime(run.finishedAt)}</span></div>

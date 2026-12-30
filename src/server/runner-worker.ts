@@ -1,7 +1,9 @@
 import path from 'node:path';
-import { ARTIFACTS_DIR, db, rowToApplication, rowToAuthProfile, rowToRun, rowToTest } from './db.ts';
+import { ARTIFACTS_DIR, db, getSetting, rowToApplication, rowToAuthProfile, rowToRun, rowToTest } from './db.ts';
 import { decrypt } from './vault.ts';
 import { runTest } from '../engine/runner.ts';
+import { runAiTest } from '../engine/ai-runner.ts';
+import type { LlmConfig } from '../engine/llm.ts';
 import type { E2ETest, StepResult } from '../shared/schema.ts';
 
 const runId = process.argv[2];
@@ -55,10 +57,23 @@ async function main() {
   let lastStepResults: StepResult[] = [];
   let artifacts: string[] = [];
 
+  // AI tests read the LLM provider configuration from Settings; the API key is decrypted only inside this worker.
+  const isAiTest = snapshot.mode === 'ai';
+  const llm: LlmConfig = {
+    provider: getSetting('llmProvider', 'openai'),
+    model: getSetting('llmModel', ''),
+    baseUrl: getSetting('llmBaseUrl', ''),
+    apiKey: '',
+  };
+  if (isAiTest) {
+    const storedKey = getSetting('llmApiKey', '');
+    if (storedKey) llm.apiKey = decrypt(storedKey);
+  }
+
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     if (cancelled) break;
     if (attempt > 1) allLogs.push(`\n--- Retry ${attempt} of ${maxAttempts} ---`);
-    const result = await runTest({
+    const common = {
       test: snapshot,
       application,
       auth,
@@ -68,9 +83,20 @@ async function main() {
       secrets,
       flows,
       artifactDir,
-      onLog: (line) => allLogs.push(line),
+      onLog: (line: string) => allLogs.push(line),
       attempt,
-    });
+    };
+    const result = isAiTest
+      ? await runAiTest({
+          ...common,
+          llm,
+          onProgress: ({ stepResults }) => {
+            // Live progress: the run detail page polls this while the agent is still working.
+            db.prepare(`UPDATE runs SET step_results_json = ?, logs_json = ?, artifacts_json = ? WHERE id = ? AND status = 'running'`)
+              .run(JSON.stringify(stepResults), JSON.stringify(allLogs), JSON.stringify(artifacts), runId);
+          },
+        })
+      : await runTest(common);
     finalResult = result;
     lastStepResults = result.stepResults;
     artifacts = Array.from(new Set([...artifacts, ...result.artifacts]));

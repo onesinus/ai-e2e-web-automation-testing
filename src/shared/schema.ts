@@ -127,11 +127,20 @@ export const SecretSchema = z.object({
 });
 export type Secret = z.infer<typeof SecretSchema>;
 
+export const TestModeSchema = z.enum(['manual', 'ai']);
+export type TestMode = z.infer<typeof TestModeSchema>;
+
 export const E2ETestSchema = z.object({
   id: z.string(),
   name: z.string().min(1),
   description: z.string().default(''),
   applicationId: z.string().min(1),
+  /** manual = deterministic visual steps; ai = an LLM drives the browser from a prompt on every run. */
+  mode: TestModeSchema.default('manual'),
+  /** Plain-English goal for AI tests. */
+  prompt: z.string().default(''),
+  /** Safety budget for AI tests: maximum observe → act → observe iterations. */
+  maxSteps: z.number().int().min(1).max(50).default(20),
   steps: z.array(StepSchema).default([]),
   variables: z.record(z.string()).default({}),
   timeoutMs: z.number().int().positive().default(60000),

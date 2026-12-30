@@ -67,10 +67,27 @@ export const api = {
   openTrace: (id: string) => request<{ ok: boolean; tracePath: string }>(`/api/runs/${id}/open-trace`, { method: 'POST' }),
 
   // settings
-  getSettings: () => request<{ maxConcurrentRuns: number; llmProvider: string; llmModel: string; llmApiKeyConfigured: boolean }>('/api/settings'),
-  updateSettings: (data: { maxConcurrentRuns?: number; llmProvider?: string; llmModel?: string; llmApiKey?: string }) =>
+  getSettings: () => request<AppSettings>('/api/settings'),
+  updateSettings: (data: LlmSettingsPayload & { maxConcurrentRuns?: number }) =>
     request<{ ok: boolean }>('/api/settings', { method: 'PUT', body: JSON.stringify(data) }),
+  testLlm: (data: LlmSettingsPayload) =>
+    request<{ ok: boolean; reply: string }>('/api/settings/test-llm', { method: 'POST', body: JSON.stringify(data) }),
 };
+
+export interface AppSettings {
+  maxConcurrentRuns: number;
+  llmProvider: string;
+  llmModel: string;
+  llmBaseUrl: string;
+  llmApiKeyConfigured: boolean;
+}
+
+export interface LlmSettingsPayload {
+  llmProvider?: string;
+  llmModel?: string;
+  llmBaseUrl?: string;
+  llmApiKey?: string;
+}
 
 export const artifactUrl = (runId: string, file: string) => `/api/artifacts/${runId}/${encodeURIComponent(file)}`;
 

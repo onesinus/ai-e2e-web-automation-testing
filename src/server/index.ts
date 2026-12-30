@@ -7,9 +7,10 @@ import type { SQLInputValue } from 'node:sqlite';
 import {
   ARTIFACTS_DIR, DB_PATH, db, getSetting, rowToApplication, rowToAuthProfile, rowToRun, rowToTest, setSetting,
 } from './db.ts';
-import { encrypt } from './vault.ts';
+import { decrypt, encrypt } from './vault.ts';
 import { cancelRun, enqueueRun, pump, recoverInterruptedRuns } from '../scheduler.ts';
 import { LocatorSchema, StepSchema, type E2ETest } from '../shared/schema.ts';
+import { chatCompletion, validateLlmConfig, type LlmConfig } from '../engine/llm.ts';
 
 const app = Fastify({ logger: false, bodyLimit: 5 * 1024 * 1024 });
 const now = () => new Date().toISOString();
@@ -54,9 +55,25 @@ const AUTH_COLUMNS: Record<string, string> = {
 
 const TEST_COLUMNS: Record<string, string> = {
   name: 'name', description: 'description', applicationId: 'application_id',
+  mode: 'mode', prompt: 'prompt', maxSteps: 'max_steps',
   steps: 'steps_json', variables: 'variables_json', timeoutMs: 'timeout_ms',
   retries: 'retries', tags: 'tags_json', isFlow: 'is_flow',
 };
+
+/** Build the LLM config from saved settings; an optional API key override is used by the connection test. */
+function savedLlmConfig(apiKeyOverride?: string): LlmConfig {
+  let apiKey = apiKeyOverride?.trim() ?? '';
+  const stored = getSetting('llmApiKey', '');
+  if (!apiKey && stored) {
+    try { apiKey = decrypt(stored); } catch { /* key cannot be decrypted on this machine — treat as missing */ }
+  }
+  return {
+    provider: getSetting('llmProvider', 'openai'),
+    model: getSetting('llmModel', ''),
+    baseUrl: getSetting('llmBaseUrl', ''),
+    apiKey,
+  };
+}
 
 const ApplicationInput = z.object({
   name: z.string().min(1), baseUrl: z.string().min(1),
@@ -89,13 +106,24 @@ const TestInput = z.object({
   name: z.string().min(1),
   description: z.string().default(''),
   applicationId: z.string().min(1),
+  mode: z.enum(['manual', 'ai']).default('manual'),
+  prompt: z.string().default(''),
+  maxSteps: z.number().int().min(1).max(50).default(20),
   steps: z.array(StepSchema).default([]),
   variables: z.record(z.string()).default({}),
-  timeoutMs: z.number().int().positive().default(60000),
+  timeoutMs: z.number().int().positive().optional(),
   retries: z.number().int().min(0).max(5).default(0),
   tags: z.array(z.string()).default([]),
   isFlow: z.boolean().default(false),
 });
+
+function validateTestDefinition(test: Pick<E2ETest, 'mode' | 'prompt' | 'isFlow' | 'maxSteps'>): void {
+  if (test.mode === 'ai') {
+    if (!test.prompt.trim()) throw httpError(400, 'An AI test needs a prompt describing what to verify');
+    if (test.isFlow) throw httpError(400, 'AI prompt tests cannot be marked as reusable flows — use a manual test for flows');
+    if (test.maxSteps < 1 || test.maxSteps > 50) throw httpError(400, 'maxSteps must be between 1 and 50');
+  }
+}
 
 function seedIfEmpty() {
   const count = rows('SELECT COUNT(*) AS c FROM applications')[0].c as number;
@@ -247,24 +275,33 @@ app.get('/api/tests/:id', async (req) => {
 app.post('/api/tests', async (req, reply) => {
   const data = TestInput.parse(req.body);
   if (!row('SELECT id FROM applications WHERE id = ?', data.applicationId)) throw httpError(400, 'Unknown applicationId');
+  validateTestDefinition(data);
+  const steps = data.mode === 'ai' ? [] : data.steps;
+  // AI runs make several LLM round-trips, so give them a roomier default budget than manual tests.
+  const timeoutMs = data.timeoutMs ?? (data.mode === 'ai' ? 180_000 : 60_000);
   const id = uid(), ts = now();
-  exec(`INSERT INTO tests (id, name, description, application_id, steps_json, variables_json,
+  exec(`INSERT INTO tests (id, name, description, application_id, mode, prompt, max_steps, steps_json, variables_json,
         timeout_ms, retries, tags_json, is_flow, version, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-    id, data.name, data.description, data.applicationId, JSON.stringify(data.steps),
-    JSON.stringify(data.variables), data.timeoutMs, data.retries, JSON.stringify(data.tags),
-    data.isFlow ? 1 : 0, ts, ts);
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+    id, data.name, data.description, data.applicationId, data.mode, data.mode === 'ai' ? data.prompt.trim() : '',
+    data.maxSteps, JSON.stringify(steps), JSON.stringify(data.variables), timeoutMs, data.retries,
+    JSON.stringify(data.tags), data.isFlow ? 1 : 0, ts, ts);
   return reply.code(201).send(rowToTest(row('SELECT * FROM tests WHERE id = ?', id)!));
 });
 
 app.put('/api/tests/:id', async (req) => {
   const { id } = req.params as { id: string };
-  const existing = row('SELECT * FROM tests WHERE id = ?', id);
-  if (!existing) throw httpError(404, 'Test not found');
+  const existingRow = row('SELECT * FROM tests WHERE id = ?', id);
+  if (!existingRow) throw httpError(404, 'Test not found');
   const data = TestInput.partial().parse(req.body);
   if (data.applicationId && !row('SELECT id FROM applications WHERE id = ?', data.applicationId)) {
     throw httpError(400, 'Unknown applicationId');
   }
+  const existing = rowToTest(existingRow);
+  const next = { ...existing, ...data } as E2ETest;
+  validateTestDefinition(next);
+  // AI tests never carry manual steps; prompt is trimmed.
+  if (next.mode === 'ai') { data.steps = []; data.prompt = next.prompt.trim(); data.isFlow = false; }
   updateRow('tests', id, TEST_COLUMNS, data as Record<string, unknown>);
   exec('UPDATE tests SET version = version + 1 WHERE id = ?', id);
   return rowToTest(row('SELECT * FROM tests WHERE id = ?', id)!);
@@ -282,10 +319,11 @@ app.post('/api/tests/:id/duplicate', async (req, reply) => {
   const orig = row('SELECT * FROM tests WHERE id = ?', id);
   if (!orig) throw httpError(404, 'Test not found');
   const newId = uid(), ts = now();
-  exec(`INSERT INTO tests (id, name, description, application_id, steps_json, variables_json,
+  exec(`INSERT INTO tests (id, name, description, application_id, mode, prompt, max_steps, steps_json, variables_json,
         timeout_ms, retries, tags_json, is_flow, version, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
     newId, `${String(orig.name)} (copy)`, String(orig.description), String(orig.application_id),
+    String(orig.mode ?? 'manual'), String(orig.prompt ?? ''), Number(orig.max_steps) || 20,
     String(orig.steps_json), String(orig.variables_json), Number(orig.timeout_ms),
     Number(orig.retries), String(orig.tags_json), Number(orig.is_flow), ts, ts);
   return reply.code(201).send(rowToTest(row('SELECT * FROM tests WHERE id = ?', newId)!));
@@ -370,26 +408,62 @@ app.get('/api/artifacts/:runId/:file', async (req, reply) => {
 });
 
 // ---------- Settings ----------
-app.get('/api/settings', async () => ({
-  maxConcurrentRuns: Number(getSetting('maxConcurrentRuns', '1')),
-  llmProvider: getSetting('llmProvider', 'openai'),
-  llmModel: getSetting('llmModel', ''),
-  llmApiKeyConfigured: Boolean(getSetting('llmApiKey', '')),
-}));
+const DEFAULT_MODELS: Record<string, string> = { openai: 'gpt-4o-mini', anthropic: 'claude-sonnet-4-5', 'openai-compatible': '' };
+
+app.get('/api/settings', async () => {
+  const llmProvider = getSetting('llmProvider', 'openai');
+  return {
+    maxConcurrentRuns: Number(getSetting('maxConcurrentRuns', '1')),
+    llmProvider,
+    llmModel: getSetting('llmModel', '') || DEFAULT_MODELS[llmProvider] || '',
+    llmBaseUrl: getSetting('llmBaseUrl', ''),
+    llmApiKeyConfigured: Boolean(getSetting('llmApiKey', '')),
+  };
+});
 
 app.put('/api/settings', async (req) => {
   const body = z.object({
     maxConcurrentRuns: z.number().int().min(1).max(4).optional(),
-    llmProvider: z.string().optional(),
+    llmProvider: z.enum(['openai', 'anthropic', 'openai-compatible']).optional(),
     llmModel: z.string().optional(),
+    llmBaseUrl: z.string().optional(),
     llmApiKey: z.string().optional(),
   }).parse(req.body);
   if (body.maxConcurrentRuns != null) setSetting('maxConcurrentRuns', String(body.maxConcurrentRuns));
   if (body.llmProvider != null) setSetting('llmProvider', body.llmProvider);
-  if (body.llmModel != null) setSetting('llmModel', body.llmModel);
+  if (body.llmModel != null) setSetting('llmModel', body.llmModel.trim());
+  if (body.llmBaseUrl != null) setSetting('llmBaseUrl', body.llmBaseUrl.trim());
   if (body.llmApiKey) setSetting('llmApiKey', encrypt(body.llmApiKey));
   pump();
   return { ok: true };
+});
+
+// Verify the configured LLM without saving: uses form overrides plus the saved (encrypted) key when none is supplied.
+app.post('/api/settings/test-llm', async (req) => {
+  const body = z.object({
+    llmProvider: z.enum(['openai', 'anthropic', 'openai-compatible']).optional(),
+    llmModel: z.string().optional(),
+    llmBaseUrl: z.string().optional(),
+    llmApiKey: z.string().optional(),
+  }).parse(req.body ?? {});
+  const saved = savedLlmConfig(body.llmApiKey);
+  const config: LlmConfig = {
+    provider: body.llmProvider ?? saved.provider,
+    model: body.llmModel ?? saved.model,
+    baseUrl: body.llmBaseUrl ?? saved.baseUrl,
+    apiKey: body.llmApiKey?.trim() ? body.llmApiKey : saved.apiKey,
+  };
+  const problems = validateLlmConfig(config);
+  if (problems.length) throw httpError(400, problems.join(' '));
+  try {
+    const reply = await chatCompletion(config, [
+      { role: 'system', content: 'You are a connectivity check. Reply with exactly: OK' },
+      { role: 'user', content: 'Reply with exactly: OK' },
+    ], { maxTokens: 32, timeoutMs: 30_000 });
+    return { ok: true, reply: reply.trim().slice(0, 200) };
+  } catch (err) {
+    throw httpError(400, err instanceof Error ? err.message : String(err));
+  }
 });
 
 // ---------- Built web UI ----------

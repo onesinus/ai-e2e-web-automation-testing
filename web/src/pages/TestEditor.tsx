@@ -8,6 +8,7 @@ import {
 import { api, newId } from '../api';
 import { PageLoader, useToast } from '../components/ui';
 import { STEP_ICONS, StepCard } from '../components/StepEditor';
+import { AiTestEditor } from './AiTestEditor';
 
 export function TestEditorPage({ id, navigate }: { id: string; navigate: (path: string) => void }) {
   const [test, setTest] = useState<E2ETest | null>(null);
@@ -110,6 +111,8 @@ export function TestEditorPage({ id, navigate }: { id: string; navigate: (path: 
 
   const app = useMemo(() => apps.find((a) => a.id === test?.applicationId), [apps, test?.applicationId]);
 
+  if (test?.mode === 'ai') return <AiTestEditor key={test.id} test={test} apps={apps} navigate={navigate} />;
+
   if (notFound) return (
     <div className="page"><div className="empty">
       <div className="empty-icon"><AlertTriangle size={22} /></div>
@@ -199,7 +202,7 @@ export function TestEditorPage({ id, navigate }: { id: string; navigate: (path: 
           <div className="info-box mt-16">
             <Sparkles size={15} />
             <div>
-              <strong>Natural-language authoring (next phase):</strong> the data model and step schema are ready for an LLM to generate steps from a plain-English description, inspect the live page, and suggest locator fixes. Bring your own API key in Settings when it lands.
+              <strong>Prefer plain English?</strong> Create an <strong>AI prompt test</strong> from Tests → New test, describe the goal, and an LLM will drive the browser dynamically on every run. Manual tests like this one stay deterministic and editable step by step.
             </div>
           </div>
         </div>

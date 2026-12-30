@@ -96,6 +96,90 @@ async function resolveLocator(page: Page, primary: LocatorSpec, fallbacks?: Loca
   return toPlaywrightLocator(page, primary);
 }
 
+export interface BrowserSessionParams {
+  application: Application;
+  auth?: AuthProfile | null;
+  /** Decrypted passwords, injected only at run time. */
+  basicPassword?: string;
+  formUsername?: string;
+  formPassword?: string;
+  baseUrl: string;
+  /** Interpolates auth URLs / success patterns (e.g. {{baseUrl}}, {{env.X}}). */
+  interp: (template: string) => string;
+  log: (line: string) => void;
+}
+
+export interface BrowserSession {
+  browser: Browser;
+  context: BrowserContext;
+  page: Page;
+}
+
+/**
+ * Launch the target browser, create an isolated context with tracing enabled,
+ * answer an HTTP Basic/Digest popup when configured, and perform the website form login.
+ * Shared by manual step tests and AI-driven tests. Cleans up after itself if setup fails.
+ */
+export async function createBrowserSession(params: BrowserSessionParams): Promise<BrowserSession> {
+  const { application, auth, basicPassword, formUsername, formPassword, baseUrl, interp, log } = params;
+  let browser: Browser | undefined;
+  let context: BrowserContext | undefined;
+  try {
+    const launchOpts = { headless: application.headless };
+    browser = application.browser === 'firefox' ? await firefox.launch(launchOpts)
+      : application.browser === 'webkit' ? await webkit.launch(launchOpts)
+      : await chromium.launch(launchOpts);
+
+    const contextOpts: Parameters<Browser['newContext']>[0] = {
+      viewport: { width: application.viewportWidth, height: application.viewportHeight },
+      ignoreHTTPSErrors: application.ignoreHTTPSErrors,
+    };
+    if (auth && (auth.type === 'basic' || auth.type === 'basic+form') && auth.username && basicPassword) {
+      contextOpts.httpCredentials = { username: auth.username, password: basicPassword, send: 'always' };
+      log('Auth: browser HTTP Basic/Digest credentials configured');
+    }
+    context = await browser.newContext(contextOpts);
+    await context.tracing.start({ screenshots: true, snapshots: true });
+
+    const page = await context.newPage();
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') log(`[console.error] ${msg.text()}`);
+    });
+    page.on('pageerror', (err) => log(`[pageerror] ${err.message}`));
+    page.on('requestfailed', (req) => log(`[requestfailed] ${req.method()} ${req.url()} — ${req.failure()?.errorText ?? ''}`));
+
+    // Form login (runs after browser-level HTTP Basic/Digest if both are configured)
+    if (auth && (auth.type === 'form' || auth.type === 'basic+form')) {
+      const rawLogin = auth.loginUrl ? interp(auth.loginUrl) : baseUrl + '/';
+      const loginUrl = /^https?:\/\//i.test(rawLogin)
+        ? rawLogin
+        : `${baseUrl}${rawLogin.startsWith('/') ? '' : '/'}${rawLogin}`;
+      log(`Auth: form login at ${loginUrl}`);
+      await page.goto(loginUrl, { waitUntil: 'load' });
+      const userLoc = await resolveLocator(page, parseLocatorString(auth.userField || 'input[name="username"]'));
+      await userLoc.fill(formUsername || auth.formUsername || auth.username || '');
+      const passLoc = await resolveLocator(page, parseLocatorString(auth.passField || 'input[name="password"]'));
+      await passLoc.fill(formPassword ?? '');
+      const submit = auth.submitLocator
+        ? await resolveLocator(page, auth.submitLocator)
+        : await resolveLocator(page, parseLocatorString('button[type="submit"]'));
+      await submit.click();
+      if (auth.successUrlPattern) {
+        await page.waitForURL(interp(auth.successUrlPattern), { timeout: application.defaultTimeoutMs });
+      } else {
+        await page.waitForLoadState('load');
+      }
+      log('Auth: form login completed');
+    }
+
+    return { browser, context, page };
+  } catch (err) {
+    try { await context?.close(); } catch { /* ignore */ }
+    try { await browser?.close(); } catch { /* ignore */ }
+    throw err;
+  }
+}
+
 export async function runTest(params: EngineRunParams): Promise<EngineRunResult> {
   const { test, application, auth, basicPassword, formUsername, formPassword, secrets, flows, artifactDir, onLog, signal } = params;
   fs.mkdirSync(artifactDir, { recursive: true });
@@ -339,53 +423,13 @@ export async function runTest(params: EngineRunParams): Promise<EngineRunResult>
   };
 
   try {
-    const launchOpts = { headless: application.headless };
-    browser = application.browser === 'firefox' ? await firefox.launch(launchOpts)
-      : application.browser === 'webkit' ? await webkit.launch(launchOpts)
-      : await chromium.launch(launchOpts);
-
-    const contextOpts: Parameters<Browser['newContext']>[0] = {
-      viewport: { width: application.viewportWidth, height: application.viewportHeight },
-      ignoreHTTPSErrors: application.ignoreHTTPSErrors,
-    };
-    if (auth && (auth.type === 'basic' || auth.type === 'basic+form') && auth.username && basicPassword) {
-      contextOpts.httpCredentials = { username: auth.username, password: basicPassword, send: 'always' };
-      log('Auth: browser HTTP Basic/Digest credentials configured');
-    }
-    context = await browser.newContext(contextOpts);
-    await context.tracing.start({ screenshots: true, snapshots: true });
-    tracingStarted = true;
-
-    const page = await context.newPage();
-    page.on('console', (msg) => {
-      if (msg.type() === 'error') log(`[console.error] ${msg.text()}`);
+    const session = await createBrowserSession({
+      application, auth, basicPassword, formUsername, formPassword,
+      baseUrl: ctx.baseUrl, interp: (tpl) => interp(tpl).value, log,
     });
-    page.on('pageerror', (err) => log(`[pageerror] ${err.message}`));
-    page.on('requestfailed', (req) => log(`[requestfailed] ${req.method()} ${req.url()} — ${req.failure()?.errorText ?? ''}`));
-
-    // Form login (runs after browser-level HTTP Basic/Digest if both are configured)
-    if (auth && (auth.type === 'form' || auth.type === 'basic+form')) {
-      const rawLogin = auth.loginUrl ? t(auth.loginUrl) : ctx.baseUrl + '/';
-      const loginUrl = /^https?:\/\//i.test(rawLogin)
-        ? rawLogin
-        : `${ctx.baseUrl}${rawLogin.startsWith('/') ? '' : '/'}${rawLogin}`;
-      log(`Auth: form login at ${loginUrl}`);
-      await page.goto(loginUrl, { waitUntil: 'load' });
-      const userLoc = await resolveLocator(page, parseLocatorString(auth.userField || 'input[name="username"]'));
-      await userLoc.fill(formUsername || auth.formUsername || auth.username || '');
-      const passLoc = await resolveLocator(page, parseLocatorString(auth.passField || 'input[name="password"]'));
-      await passLoc.fill(formPassword ?? '');
-      const submit = auth.submitLocator
-        ? await resolveLocator(page, auth.submitLocator)
-        : await resolveLocator(page, parseLocatorString('button[type="submit"]'));
-      await submit.click();
-      if (auth.successUrlPattern) {
-        await page.waitForURL(t(auth.successUrlPattern), { timeout: application.defaultTimeoutMs });
-      } else {
-        await page.waitForLoadState('load');
-      }
-      log('Auth: form login completed');
-    }
+    browser = session.browser;
+    context = session.context;
+    tracingStarted = true;
 
     // Optional reusable setup flow configured on the application
     if (application.setupTestId && flows[application.setupTestId]) {
