@@ -1,0 +1,26 @@
+services:
+  e2e-tester:
+    build: .
+    image: ai-e2e-web-automation-testing:latest
+    container_name: ai-e2e-tester
+    restart: unless-stopped
+    ports:
+      # The app has no login screen. To keep it private, bind to localhost and
+      # use an SSH tunnel or a reverse proxy with auth instead of exposing it:
+      #   - "127.0.0.1:4173:4173"
+      - "4173:4173"
+    environment:
+      HOST: 0.0.0.0
+      PORT: 4173
+      E2E_DATA_DIR: /data
+      # Vault key (vault.key) is stored next to the data so secrets survive restarts.
+      XDG_CONFIG_HOME: /data/config
+      E2E_SKIP_BROWSER_INSTALL: "1"
+    volumes:
+      - e2e-data:/data
+    # Chromium can be memory-hungry; give it more shared memory than the default 64 MB.
+    shm_size: "1gb"
+    stop_grace_period: 30s
+
+volumes:
+  e2e-data:

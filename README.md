@@ -68,6 +68,28 @@ npm start
 
 Running from the repo keeps data in `./data/` as before.
 
+### Run with Docker on a VPS
+
+Clone the repo and start it with Docker Compose — no Node.js or Playwright setup on the host is needed (the image includes Node 24, Chromium and its system libraries):
+
+```bash
+git clone https://github.com/onesinus/ai-e2e-web-automation-testing.git
+cd ai-e2e-web-automation-testing
+docker compose up -d --build
+```
+
+Then open `http://<your-vps-ip>:4173`. The first build takes a few minutes because it downloads Chromium.
+
+- **Logs:** `docker compose logs -f`
+- **Stop:** `docker compose down` (your data stays in the `e2e-data` Docker volume; `docker compose down -v` deletes it)
+- **Update:** `git pull && docker compose up -d --build`
+- **Data:** SQLite database, artifacts and the vault key (`vault.key`, used to decrypt saved secrets/API keys) are all kept in the `/data` volume, so restarts and image rebuilds keep your tests and settings.
+- **Port:** edit the `ports:` mapping in `docker-compose.yml` (e.g. `"127.0.0.1:4180:4173"`).
+
+> **Security:** the app has **no login screen** and it can drive a browser and decrypt stored secrets. Do not expose port 4173 to the public internet without protection. Either bind the port to localhost in `docker-compose.yml` (`"127.0.0.1:4173:4173"`) and access it through an SSH tunnel (`ssh -L 4173:127.0.0.1:4173 user@vps`), or put it behind a reverse proxy (Caddy/Nginx) with HTTPS and basic auth, and restrict the port in your VPS firewall. Inside the container the app still binds `HOST=0.0.0.0` so the published port works.
+>
+> Only Chromium is installed in the image. To test Firefox/WebKit too, add them to the `playwright install` step in `Dockerfile` (e.g. `... install --with-deps chromium firefox webkit`).
+
 ### Scripts
 
 | Command | What it does |
