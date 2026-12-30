@@ -1,7 +1,8 @@
 {
   "name": "ai-e2e-web-automation-testing",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
+  "license": "MIT",
   "bin": {
     "ai-e2e-web-automation-testing": "bin/cli.mjs"
   },

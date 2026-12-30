@@ -2,6 +2,8 @@
 
 **A local-first, app-agnostic end-to-end testing workbench for web apps: build deterministic tests visually, or describe a goal in plain English and let an LLM drive a real browser until it proves the result.**
 
+[![npm version](https://img.shields.io/npm/v/ai-e2e-web-automation-testing?logo=npm&logoColor=white)](https://www.npmjs.com/package/ai-e2e-web-automation-testing)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Node.js 22.13+](https://img.shields.io/badge/Node.js-22.13%2B-5FA04E?logo=nodedotjs&logoColor=white)
 ![Playwright](https://img.shields.io/badge/Playwright-Chromium%20%7C%20Firefox%20%7C%20WebKit-2EAD33?logo=playwright&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
@@ -344,6 +346,12 @@ data/                  Runtime data when running from source (SQLite DB + artifa
 - **Reset everything** — stop the server and delete the data folder shown in the startup banner: `data/` for a source checkout, or `~/.ai-e2e-web-automation-testing/data` (`%USERPROFILE%\.ai-e2e-web-automation-testing\data` on Windows) for `npx`/global installs. The demo app/test are re-seeded on next start.
 - **`npx` seems stuck on first run** — it is probably downloading Chromium (about 150 MB); watch the console. If that fails, run `npx playwright install chromium` and start again.
 - **`node:sqlite` not found / unsupported Node.js** — upgrade to Node.js 22.13+ (`node -v`).
+
+---
+
+## License
+
+[MIT](LICENSE) © 2026 Onesinus Saut Parulian.
 
 ---
 
