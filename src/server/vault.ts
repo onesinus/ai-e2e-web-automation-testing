@@ -10,7 +10,10 @@ import { spawnSync } from 'node:child_process';
  * Fallback: AES-256-GCM with a machine-local key file restricted to the current user.
  */
 
-const APPDATA_DIR = path.join(os.homedir(), 'AppData', 'Roaming', 'e2e-tester');
+// Keep the legacy folder name on Windows so existing encrypted secrets keep working.
+const APPDATA_DIR = process.platform === 'win32'
+  ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'e2e-tester')
+  : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'e2e-tester');
 
 function powershell(script: string, input: string): string {
   const res = spawnSync('powershell.exe', [

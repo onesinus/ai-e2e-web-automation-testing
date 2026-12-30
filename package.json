@@ -1,8 +1,20 @@
 {
   "name": "ai-e2e-web-automation-testing",
   "version": "0.2.0",
-  "private": true,
   "type": "module",
+  "bin": {
+    "ai-e2e-web-automation-testing": "bin/cli.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "dist/web",
+    "docs/screenshots",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "description": "Local-first, app-agnostic E2E testing workbench for web apps: visual manual step builder plus LLM-driven AI prompt tests (OpenAI, Anthropic, OpenAI-compatible) powered by Playwright.",
   "keywords": [
     "e2e-testing",
@@ -32,6 +44,7 @@
     "dev:web": "vite --config web/vite.config.ts",
     "build": "npm run build:web && npm run typecheck",
     "build:web": "vite build --config web/vite.config.ts",
+    "prepare": "npm run build:web",
     "typecheck": "tsc --noEmit",
     "prestart": "node scripts/ensure-web.mjs",
     "start": "tsx src/server/index.ts",
@@ -43,10 +56,8 @@
     "@fastify/static": "^8.2.0",
     "@playwright/test": "1.66.1",
     "fastify": "^5.4.0",
-    "lucide-react": "^0.511.0",
     "playwright": "1.66.1",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0",
+    "tsx": "^4.20.0",
     "zod": "^3.25.0"
   },
   "devDependencies": {
@@ -55,7 +66,9 @@
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^4.5.0",
     "concurrently": "^9.1.0",
-    "tsx": "^4.20.0",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
     "typescript": "^5.8.0",
     "vite": "^6.3.0"
   }

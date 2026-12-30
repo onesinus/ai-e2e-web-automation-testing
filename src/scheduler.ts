@@ -5,6 +5,9 @@ import { db, getSetting, rowToTest } from './server/db.ts';
 import type { E2ETest } from './shared/schema.ts';
 
 const WORKER_PATH = fileURLToPath(new URL('./server/runner-worker.ts', import.meta.url));
+/** Package root (or repo root): worker processes run from here so `tsx` and relative paths resolve. */
+const PACKAGE_ROOT = fileURLToPath(new URL('..', import.meta.url));
+const TSX_IMPORT_URL = import.meta.resolve('tsx');
 const active = new Map<string, ChildProcess>();
 let pumping = false;
 
@@ -67,8 +70,8 @@ export function pump(): void {
         .run(now, next.id);
       if (Number(updated.changes) === 0) continue;
 
-      const child = spawn(process.execPath, ['--import', 'tsx', WORKER_PATH, next.id], {
-        cwd: process.cwd(),
+      const child = spawn(process.execPath, ['--import', TSX_IMPORT_URL, WORKER_PATH, next.id], {
+        cwd: PACKAGE_ROOT,
         env: process.env,
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,

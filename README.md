@@ -2,7 +2,7 @@
 
 **A local-first, app-agnostic end-to-end testing workbench for web apps: build deterministic tests visually, or describe a goal in plain English and let an LLM drive a real browser until it proves the result.**
 
-![Node.js 22.5+](https://img.shields.io/badge/Node.js-22.5%2B-5FA04E?logo=nodedotjs&logoColor=white)
+![Node.js 22.13+](https://img.shields.io/badge/Node.js-22.13%2B-5FA04E?logo=nodedotjs&logoColor=white)
 ![Playwright](https://img.shields.io/badge/Playwright-Chromium%20%7C%20Firefox%20%7C%20WebKit-2EAD33?logo=playwright&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 [![LLM](https://img.shields.io/badge/LLM-OpenAI%20%7C%20Anthropic%20%7C%20compatible-8B5CF6?logo=openai&logoColor=white)](#configure-your-llm-provider)
@@ -28,14 +28,18 @@
 
 ## Quick start
 
-Requirements: **Node.js 22.5+** (uses the built-in `node:sqlite`; developed on Node 24), npm, and internet access once to install.
+Requires **Node.js 22.13+** (uses the built-in `node:sqlite`; developed on Node 24). No Docker, no database server, no global install.
 
 ```powershell
-npm install
-npm start
+npx ai-e2e-web-automation-testing
 ```
 
-Open **http://127.0.0.1:4173**. The first start seeds a demo application (`example.com`) and a demo manual test, so you can press **Run** straight away.
+Then open **http://127.0.0.1:4173**.
+
+- **First run** downloads Playwright's Chromium once (about 150 MB) if it isn't already in your Playwright cache, then starts the app. The first start seeds a demo application (`example.com`) and a demo manual test, so you can press **Run** straight away.
+- **Your data lives outside the package** in `~/.ai-e2e-web-automation-testing/data` (`%USERPROFILE%\.ai-e2e-web-automation-testing\data` on Windows) — SQLite database plus artifacts — so every new `npx` version reuses your applications, tests and secrets. Set `E2E_DATA_DIR` to move it, `PORT` to change the port, `HOST` to change the bind address, or `E2E_SKIP_BROWSER_INSTALL=1` to skip the browser check.
+- Prefer a permanent command? `npm install -g ai-e2e-web-automation-testing` gives you the same `ai-e2e-web-automation-testing` command.
+- Without npm, you can also run straight from GitHub: `npx github:onesinus/ai-e2e-web-automation-testing` (builds the UI from source on first run).
 
 To try an **AI prompt test**:
 
@@ -43,18 +47,31 @@ To try an **AI prompt test**:
 2. Open **Settings → AI prompt tests** and paste your OpenAI API key (the model is pre-filled with `gpt-4o-mini`), or switch to Anthropic / an OpenAI-compatible endpoint. Click **Test connection** to verify.
 3. Back in the test editor, press **Run with AI** and watch the actions and logs arrive live.
 
+### Run from source (contributing)
+
+```powershell
+git clone https://github.com/onesinus/ai-e2e-web-automation-testing.git
+cd ai-e2e-web-automation-testing
+npm install
+npm start
+```
+
+Running from the repo keeps data in `./data/` as before.
+
 ### Scripts
 
 | Command | What it does |
 |---|---|
-| `npm start` | Production mode: API + built web UI on `http://127.0.0.1:4173` (builds the UI once if `dist/web` is missing). Set `PORT` to change the port, `E2E_DATA_DIR` to move the data folder. |
+| `npx ai-e2e-web-automation-testing` | Run the published app (no clone needed): API + web UI on `http://127.0.0.1:4173`. |
+| `npm start` | From a source checkout: API + built web UI on `http://127.0.0.1:4173` (builds the UI once if `dist/web` is missing). Set `PORT` to change the port, `E2E_DATA_DIR` to move the data folder. |
 | `npm run dev` | Development mode: API with watch on `:4173`, Vite dev server with hot reload on `http://localhost:5173` (proxies `/api`). |
 | `npm run build` | Typecheck + build the web UI into `dist/web`. |
 | `npm run test:ai` | Self-contained end-to-end check of AI prompt tests: starts its own server on `:4188` with a throw-away database, a mock target site and a mock LLM. Covers default OpenAI settings, settings/connection endpoints, passing and failing AI runs, step budget, malformed-reply recovery, live progress, secret isolation, prompt variables, both LLM wire protocols and manual-mode regression. Never touches your real `data/` folder or settings. |
 | `npm run test:smoke` | With your server running: starts a local mock app protected by an HTTP Basic popup **and** a login form, then verifies manual tests, auth, sub-flows, assertions, extraction, API requests, secret redaction, failure screenshots and traces. |
 | `npm run docs:screenshots` | Regenerates the images in this README against a throw-away server, a mock shop and a mock LLM. |
+| `npm pack` | Builds the web UI and creates the publishable npm tarball (runs the same `prepare` build used for releases). |
 
-Chromium is installed with Playwright. For Firefox/WebKit targets run `npx playwright install firefox webkit`.
+Chromium is installed with Playwright during `npm install`. For Firefox/WebKit targets run `npx playwright install firefox webkit`.
 
 ---
 
@@ -276,6 +293,8 @@ Then start it with `POST /runs { "testId": "<test id>" }` and poll `GET /runs/:i
 ## Project layout
 
 ```
+bin/
+  cli.mjs              npx / global-install launcher: Node check, data folder, Chromium bootstrap, starts the server
 src/
   shared/schema.ts     Zod schemas + TS types: steps, tests, apps, auth, runs (single source of truth)
   engine/
@@ -299,7 +318,7 @@ scripts/
   capture-screenshots.ts  Regenerates the README screenshots (mock shop + mock LLM + throw-away server)
   ensure-web.mjs       Builds the UI on first `npm start`
 docs/screenshots/      Images used in this README
-data/                  Runtime data (SQLite DB + artifacts) — git-ignored, safe to delete to reset
+data/                  Runtime data when running from source (SQLite DB + artifacts) — git-ignored, safe to delete to reset
 ```
 
 ---
@@ -307,7 +326,7 @@ data/                  Runtime data (SQLite DB + artifacts) — git-ignored, saf
 ## Security notes
 
 - Server binds to **`127.0.0.1`** only.
-- Passwords, secrets and the LLM API key are encrypted at rest: Windows DPAPI (CurrentUser) via PowerShell, falling back to AES-256-GCM with a key in `%APPDATA%/e2e-tester/vault.key`. Decryption happens only inside the worker process.
+- Passwords, secrets and the LLM API key are encrypted at rest: Windows DPAPI (CurrentUser) via PowerShell, falling back to AES-256-GCM with a key in `%APPDATA%/e2e-tester/vault.key` (`~/.config/e2e-tester/vault.key` on macOS/Linux). Decryption happens only inside the worker process.
 - Secrets are write-only via the UI/API and redacted from logs and errors. They are still typed into the page (that is the point of a login) — avoid storing secrets in traces by not echoing them into assertions.
 - **AI tests:** auth happens before the agent starts; vault secrets and `{{secrets.*}}` are excluded from the prompt context; the LLM receives only page snapshots, the goal and the action history; the API key is sent only as an auth header. Page content is treated as untrusted — the system prompt tells the model to ignore instructions found in the page — but the AI can still click anything visible, so use dedicated test accounts and review the action log of new prompts. Values typed with `fill` are masked/omitted from logs (password fields are shown as `••••••` in snapshots).
 - Exported runs and `data/artifacts` may contain screenshots of your app; treat them accordingly.
@@ -322,7 +341,9 @@ data/                  Runtime data (SQLite DB + artifacts) — git-ignored, saf
 - **AI test fails immediately with “AI provider is not configured”** — add a key and model in **Settings → AI prompt tests**, then use **Test connection**. Check the provider/base URL for compatible endpoints.
 - **AI test hits “Step limit reached” or fails a goal you believe is true** — make the prompt more specific (what to click and what exact text confirms success), raise *Max AI actions* or the overall timeout, check that the confirmation is inside the first 3,000 characters of the page's visible text and in the viewport (the AI may need to scroll), and read the agent actions/logs in the run.
 - **AI test errors** — verify *Test connection* in Settings; provider outages, rate limits or an invalid model name are reported in the run error and logs (API keys are redacted).
-- **Reset everything** — stop the server and delete the `data/` folder (DB + artifacts); the demo app/test are re-seeded on next start.
+- **Reset everything** — stop the server and delete the data folder shown in the startup banner: `data/` for a source checkout, or `~/.ai-e2e-web-automation-testing/data` (`%USERPROFILE%\.ai-e2e-web-automation-testing\data` on Windows) for `npx`/global installs. The demo app/test are re-seeded on next start.
+- **`npx` seems stuck on first run** — it is probably downloading Chromium (about 150 MB); watch the console. If that fails, run `npx playwright install chromium` and start again.
+- **`node:sqlite` not found / unsupported Node.js** — upgrade to Node.js 22.13+ (`node -v`).
 
 ---
 

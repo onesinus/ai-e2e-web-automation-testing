@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import { z } from 'zod';
 import type { SQLInputValue } from 'node:sqlite';
@@ -383,15 +385,12 @@ app.post('/api/runs/:id/open-trace', async (req) => {
   const { id } = req.params as { id: string };
   const tracePath = path.join(ARTIFACTS_DIR, id, 'trace.zip');
   if (!fs.existsSync(tracePath)) throw httpError(404, 'Trace not available for this run');
-  if (process.platform === 'win32') {
-    const child = spawn('cmd.exe', ['/c', 'start', '', 'npx', 'playwright', 'show-trace', tracePath], {
-      cwd: process.cwd(), detached: true, stdio: 'ignore', windowsHide: false,
-    });
-    child.unref();
-  } else {
-    const child = spawn('npx', ['playwright', 'show-trace', tracePath], { cwd: process.cwd(), detached: true, stdio: 'ignore' });
-    child.unref();
-  }
+  // Use the bundled Playwright CLI (no npx download, works from any working directory).
+  const playwrightCli = path.join(path.dirname(createRequire(import.meta.url).resolve('playwright/package.json')), 'cli.js');
+  const child = spawn(process.execPath, [playwrightCli, 'show-trace', tracePath], {
+    cwd: fileURLToPath(new URL('../..', import.meta.url)), detached: true, stdio: 'ignore', windowsHide: false,
+  });
+  child.unref();
   return { ok: true, tracePath };
 });
 
@@ -467,7 +466,8 @@ app.post('/api/settings/test-llm', async (req) => {
 });
 
 // ---------- Built web UI ----------
-const webDist = path.resolve(process.cwd(), 'dist/web');
+// Resolved from this file, not process.cwd(), so the UI is found when run from an installed package.
+const webDist = fileURLToPath(new URL('../../dist/web/', import.meta.url));
 if (fs.existsSync(webDist)) {
   const fastifyStatic = (await import('@fastify/static')).default;
   await app.register(fastifyStatic, { root: webDist, prefix: '/' });
