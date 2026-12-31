@@ -70,7 +70,21 @@ Running from the repo keeps data in `./data/` as before.
 
 ### Run with Docker on a VPS
 
-Clone the repo and start it with Docker Compose — no Node.js or Playwright setup on the host is needed (the image includes Node 24, Chromium and its system libraries):
+**Prebuilt image from Docker Hub** (published automatically by `.github/workflows/publish.yml` on every push to `main` and on `v*` tags):
+
+```bash
+docker run -d \
+  --name ai-e2e-tester \
+  --restart unless-stopped \
+  -p 127.0.0.1:4173:4173 \
+  -v e2e-data:/data \
+  --shm-size=1gb \
+  <your-dockerhub-username>/ai-e2e-web-automation-testing:latest
+```
+
+Replace `<your-dockerhub-username>` with the Docker Hub account that owns the image. Binding to `127.0.0.1` keeps the app private; use an SSH tunnel or an authenticated reverse proxy to reach it (see the security note below).
+
+**Or build locally** — clone the repo and start it with Docker Compose — no Node.js or Playwright setup on the host is needed (the image includes Node 24, Chromium and its system libraries):
 
 ```bash
 git clone https://github.com/onesinus/ai-e2e-web-automation-testing.git
@@ -89,6 +103,10 @@ Then open `http://<your-vps-ip>:4173`. The first build takes a few minutes becau
 > **Security:** the app has **no login screen** and it can drive a browser and decrypt stored secrets. Do not expose port 4173 to the public internet without protection. Either bind the port to localhost in `docker-compose.yml` (`"127.0.0.1:4173:4173"`) and access it through an SSH tunnel (`ssh -L 4173:127.0.0.1:4173 user@vps`), or put it behind a reverse proxy (Caddy/Nginx) with HTTPS and basic auth, and restrict the port in your VPS firewall. Inside the container the app still binds `HOST=0.0.0.0` so the published port works.
 >
 > Only Chromium is installed in the image. To test Firefox/WebKit too, add them to the `playwright install` step in `Dockerfile` (e.g. `... install --with-deps chromium firefox webkit`).
+
+**Publishing releases:** the **Publish** workflow (`.github/workflows/publish.yml`) deploys to both platforms on `v*` tags (and manually via workflow dispatch):
+- **Docker Hub** — runs on every push to `main` and on `v*` tags. Needs repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (a Docker Hub access token with read/write permission). Pushes `docker.io/<DOCKERHUB_USERNAME>/ai-e2e-web-automation-testing` with `latest`, version and `sha-*` tags.
+- **npm** — runs on `v*` tags (or manually). Needs repository secret `NPM_TOKEN` (an npm granular/automation token with publish access) and publishes `ai-e2e-web-automation-testing` with provenance.
 
 ### Scripts
 
