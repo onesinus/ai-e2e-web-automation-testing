@@ -1,0 +1,24 @@
+name: Update Docker Hub Description
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - DOCKERHUB_README.md
+      - .github/workflows/dockerhub-description.yml
+
+jobs:
+  description:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update Docker Hub overview
+        uses: peter-evans/dockerhub-description@v5
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: onesinus/ai-e2e-web-automation-testing
+          short-description: "Local-first E2E testing workbench for web apps: visual manual tests + LLM-driven AI prompt tests powered by Playwright."
+          readme-filepath: ./DOCKERHUB_README.md
