@@ -32,6 +32,17 @@ export function interpolate(template: string, ctx: VariableContext): { value: st
   return { value: current, usedSecrets };
 }
 
+/**
+ * Resolve an application's base URL, allowing it to be a literal URL or a
+ * template referencing {{secrets.NAME}}, {{env.NAME}} or test variables
+ * (e.g. "{{secrets.baseUrl}}"). Trailing slashes are removed.
+ */
+export function resolveBaseUrl(template: string, ctx: Omit<VariableContext, 'baseUrl'>): string {
+  const raw = template.trim();
+  const value = raw.includes('{{') ? interpolate(raw, { ...ctx, baseUrl: '' }).value : raw;
+  return value.trim().replace(/\/+$/, '');
+}
+
 export function sanitize(text: string, secrets: string[]): string {
   let out = text;
   for (const secret of secrets) {

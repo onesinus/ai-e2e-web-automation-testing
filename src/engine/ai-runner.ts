@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright';
 import type { Application, StepResult } from '../shared/schema.ts';
-import { interpolate, sanitize, type VariableContext } from './variables.ts';
+import { interpolate, resolveBaseUrl, sanitize, type VariableContext } from './variables.ts';
 import { chatCompletion, validateLlmConfig, type LlmConfig } from './llm.ts';
 import { createBrowserSession, type EngineRunParams, type EngineRunResult } from './runner.ts';
 
@@ -490,9 +490,17 @@ export async function runAiTest(params: AiRunParams): Promise<EngineRunResult> {
     try { onProgress?.({ stepResults: [...stepResults], logs: [...logs], artifacts: [...artifacts] }); } catch { /* progress is best-effort */ }
   };
 
+  // Resolve the application base URL first so it may reference a vault secret (e.g. "{{secrets.baseUrl}}").
+  // The secret is used only for navigation/auth; the prompt context below still has secrets: {}.
+  const baseUrl = resolveBaseUrl(application.baseUrl, {
+    env: application.env ?? {},
+    secrets,
+    vars: { ...(test.variables ?? {}) },
+    steps: {},
+  });
   // Secrets are intentionally excluded from the prompt context: prompts and LLM traffic must never contain vault secrets.
   const ctx: VariableContext = {
-    baseUrl: application.baseUrl.replace(/\/$/, ''),
+    baseUrl,
     env: application.env ?? {},
     secrets: {},
     vars: { ...(test.variables ?? {}) },
@@ -526,6 +534,9 @@ export async function runAiTest(params: AiRunParams): Promise<EngineRunResult> {
 
   try {
     if (!goal) throw new Error('This AI test has no prompt. Add a plain-English goal before running it.');
+    if (!/^https?:\/\//i.test(ctx.baseUrl)) {
+      throw new Error(`Application base URL "${application.baseUrl}" did not resolve to an absolute http(s) URL (got "${ctx.baseUrl || '(empty)'}"). Check the Base URL field and any {{secrets.NAME}} / {{env.NAME}} it references.`);
+    }
     const problems = validateLlmConfig(llm);
     if (problems.length) throw new Error(`AI provider is not configured: ${problems.join(' ')}`);
 

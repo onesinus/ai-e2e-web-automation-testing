@@ -339,6 +339,23 @@ async function main() {
   const shotBytes = Buffer.from(await shotRes.arrayBuffer());
   check('final screenshot artifact is a real PNG', shotRes.status === 200 && shotBytes.subarray(1, 4).toString() === 'PNG', `status=${shotRes.status} bytes=${shotBytes.length}`);
 
+  // ---- 4b. AI test where the application baseUrl is stored in a vault secret ----
+  console.log('\nAI test — application baseUrl from secret');
+  const secretApp = await ok('POST', '/applications', {
+    name: 'Mock AI target (secret baseUrl)', baseUrl: '{{secrets.baseUrl}}', browser: 'chromium', headless: true,
+    viewportWidth: 1280, viewportHeight: 720, defaultTimeoutMs: 6000, ignoreHTTPSErrors: false,
+    authProfileId: auth.id, env: {},
+  });
+  await ok('POST', '/secrets', { applicationId: secretApp.id, key: 'baseUrl', value: TARGET });
+  const secretBaseTest = await ok('POST', '/tests', {
+    name: 'AI: secret-derived baseUrl', applicationId: secretApp.id, mode: 'ai', maxSteps: 10, timeoutMs: 120_000,
+    prompt: "Open {{baseUrl}}/profile (the Profile page), set the Display name to 'QA Bot', click 'Save changes', and verify the page confirms 'Profile saved for QA Bot'.",
+  });
+  const runSecretBase = await waitRun((await ok('POST', '/runs', { testId: secretBaseTest.id })).id);
+  check('AI run resolves an application baseUrl that references {{secrets.baseUrl}}',
+    runSecretBase.status === 'passed' && runSecretBase.error === null,
+    `status=${runSecretBase.status} error=${runSecretBase.error} logs=${JSON.stringify(runSecretBase.logs).slice(0, 500)}`);
+
   // ---- 5. Failing AI test (goal not achieved → failed, trace + fail screenshot) ----
   console.log('\nAI test #2 — goal not achieved');
   const failTest = await ok('POST', '/tests', {

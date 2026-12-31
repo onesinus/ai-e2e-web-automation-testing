@@ -6,7 +6,7 @@ import type {
   Application, AuthProfile, E2ETest, Locator as LocatorSpec, Step, StepResult,
 } from '../shared/schema.ts';
 import { STEP_LABELS, summarizeStep } from '../shared/schema.ts';
-import { interpolate, sanitize, type VariableContext } from './variables.ts';
+import { interpolate, resolveBaseUrl, sanitize, type VariableContext } from './variables.ts';
 
 export interface EngineRunParams {
   test: E2ETest;
@@ -200,7 +200,12 @@ export async function runTest(params: EngineRunParams): Promise<EngineRunResult>
   };
 
   const ctx: VariableContext = {
-    baseUrl: application.baseUrl.replace(/\/$/, ''),
+    baseUrl: resolveBaseUrl(application.baseUrl, {
+      env: application.env ?? {},
+      secrets,
+      vars: { ...(test.variables ?? {}) },
+      steps: {},
+    }),
     env: application.env ?? {},
     secrets,
     vars: { ...(test.variables ?? {}) },
