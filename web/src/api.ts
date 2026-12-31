@@ -62,7 +62,8 @@ export const api = {
     return request<Run[]>(`/api/runs${q.size ? `?${q}` : ''}`);
   },
   getRun: (id: string) => request<Run>(`/api/runs/${id}`),
-  startRun: (testId: string) => request<Run>('/api/runs', { method: 'POST', body: JSON.stringify({ testId }) }),
+  startRun: (testId: string, overrides?: Partial<E2ETest>) =>
+    request<Run>('/api/runs', { method: 'POST', body: JSON.stringify({ testId, ...(overrides ? { overrides } : {}) }) }),
   cancelRun: (id: string) => request<Run>(`/api/runs/${id}/cancel`, { method: 'POST' }),
   openTrace: (id: string) => request<{ ok: boolean; tracePath: string }>(`/api/runs/${id}/open-trace`, { method: 'POST' }),
 

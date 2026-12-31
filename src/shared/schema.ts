@@ -147,11 +147,35 @@ export const E2ETestSchema = z.object({
   retries: z.number().int().min(0).max(5).default(0),
   tags: z.array(z.string()).default([]),
   isFlow: z.boolean().default(false),
+  /** Opt-in: capture a screenshot and observed details after every step/action for a complete tester report. */
+  detailedReport: z.boolean().default(false),
   version: z.number().int().default(1),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
 export type E2ETest = z.infer<typeof E2ETestSchema>;
+
+/** A single verification performed by a step (expected vs actual). */
+export const StepCheckSchema = z.object({
+  label: z.string(),
+  expected: z.string().optional(),
+  actual: z.string().optional(),
+  passed: z.boolean().optional(),
+});
+export type StepCheck = z.infer<typeof StepCheckSchema>;
+
+/** Extra evidence captured for a step when the test has `detailedReport` enabled. */
+export const StepDetailSchema = z.object({
+  url: z.string().optional(),
+  title: z.string().optional(),
+  expected: z.string().optional(),
+  observed: z.string().optional(),
+  checks: z.array(StepCheckSchema).optional(),
+  data: z.record(z.string()).optional(),
+  /** Visible page text after the step (truncated). */
+  pageText: z.string().optional(),
+});
+export type StepDetail = z.infer<typeof StepDetailSchema>;
 
 export const StepResultSchema = z.object({
   stepId: z.string(),
@@ -162,6 +186,8 @@ export const StepResultSchema = z.object({
   error: z.string().optional(),
   screenshot: z.string().optional(),
   variables: z.record(z.string()).optional(),
+  /** Detailed observed evidence — only present when the run was started with detailed reporting. */
+  details: StepDetailSchema.optional(),
 });
 export type StepResult = z.infer<typeof StepResultSchema>;
 

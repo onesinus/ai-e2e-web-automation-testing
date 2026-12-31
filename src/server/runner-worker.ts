@@ -83,6 +83,7 @@ async function main() {
       secrets,
       flows,
       artifactDir,
+      detailed: snapshot.detailedReport === true,
       onLog: (line: string) => allLogs.push(line),
       attempt,
     };

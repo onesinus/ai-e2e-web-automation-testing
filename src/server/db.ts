@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS tests (
   retries INTEGER NOT NULL DEFAULT 0,
   tags_json TEXT NOT NULL DEFAULT '[]',
   is_flow INTEGER NOT NULL DEFAULT 0,
+  detailed_report INTEGER NOT NULL DEFAULT 0,
   version INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -114,6 +115,7 @@ const testColumns = (db.prepare('PRAGMA table_info(tests)').all() as Array<{ nam
 if (!testColumns.includes('mode')) db.exec("ALTER TABLE tests ADD COLUMN mode TEXT NOT NULL DEFAULT 'manual'");
 if (!testColumns.includes('prompt')) db.exec("ALTER TABLE tests ADD COLUMN prompt TEXT NOT NULL DEFAULT ''");
 if (!testColumns.includes('max_steps')) db.exec('ALTER TABLE tests ADD COLUMN max_steps INTEGER NOT NULL DEFAULT 20');
+if (!testColumns.includes('detailed_report')) db.exec('ALTER TABLE tests ADD COLUMN detailed_report INTEGER NOT NULL DEFAULT 0');
 
 const parse = <T>(json: string | null | undefined, fallback: T): T => {
   if (!json) return fallback;
@@ -170,6 +172,7 @@ export function rowToTest(r: Row): E2ETest {
     retries: num(r.retries),
     tags: parse(r.tags_json as string, []),
     isFlow: bool(r.is_flow),
+    detailedReport: bool(r.detailed_report),
     version: num(r.version) || 1,
     createdAt: str(r.created_at), updatedAt: str(r.updated_at),
   };

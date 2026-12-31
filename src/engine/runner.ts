@@ -3,7 +3,7 @@ import path from 'node:path';
 import { chromium, firefox, webkit, type Browser, type BrowserContext, type Locator, type Page } from 'playwright';
 import { expect } from '@playwright/test';
 import type {
-  Application, AuthProfile, E2ETest, Locator as LocatorSpec, Step, StepResult,
+  Application, AuthProfile, E2ETest, Locator as LocatorSpec, Step, StepDetail, StepResult,
 } from '../shared/schema.ts';
 import { STEP_LABELS, summarizeStep } from '../shared/schema.ts';
 import { interpolate, resolveBaseUrl, sanitize, type VariableContext } from './variables.ts';
@@ -23,6 +23,8 @@ export interface EngineRunParams {
   onLog?: (line: string) => void;
   signal?: AbortSignal;
   attempt?: number;
+  /** Capture a screenshot and observed details after every step (opt-in detailed report). */
+  detailed?: boolean;
 }
 
 export interface EngineRunResult {
@@ -182,6 +184,7 @@ export async function createBrowserSession(params: BrowserSessionParams): Promis
 
 export async function runTest(params: EngineRunParams): Promise<EngineRunResult> {
   const { test, application, auth, basicPassword, formUsername, formPassword, secrets, flows, artifactDir, onLog, signal } = params;
+  const detailed = params.detailed === true;
   fs.mkdirSync(artifactDir, { recursive: true });
 
   const logs: string[] = [];
@@ -240,6 +243,23 @@ export async function runTest(params: EngineRunParams): Promise<EngineRunResult>
     }
   };
 
+  /** Read URL/title/visible page text after a step, with secrets redacted. Only used in detailed mode. */
+  const capturePageInfo = async (page: Page): Promise<StepDetail> => {
+    try {
+      const text = await page.evaluate(() => {
+        const root = (document.querySelector('main') || document.body) as HTMLElement | null;
+        return String(root?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 2500);
+      }).catch(() => '');
+      return {
+        url: sanitize(page.url(), secretValues).slice(0, 500),
+        title: sanitize(await page.title().catch(() => ''), secretValues).slice(0, 300),
+        pageText: sanitize(text, secretValues),
+      };
+    } catch {
+      return {};
+    }
+  };
+
   const executeSteps = async (steps: Step[], prefix = ''): Promise<void> => {
     const page = context!.pages()[0] ?? await context!.newPage();
     page.setDefaultTimeout(application.defaultTimeoutMs);
@@ -250,6 +270,8 @@ export async function runTest(params: EngineRunParams): Promise<EngineRunResult>
       const start = Date.now();
       const description = sanitize(step.description || `${STEP_LABELS[step.type]} · ${summarizeStep(step)}`, secretValues);
       log(`▶ ${description}`);
+      const details: StepDetail = {};
+      let readObserved: (() => Promise<string>) | undefined;
 
       try {
         const stepTimeout = step.timeoutMs ?? application.defaultTimeoutMs;
@@ -260,7 +282,9 @@ export async function runTest(params: EngineRunParams): Promise<EngineRunResult>
         switch (step.type) {
           case 'navigate': {
             const { value } = interp(step.url);
+            details.expected = sanitize(value, secretValues).slice(0, 500);
             await page.goto(value, { waitUntil: step.waitUntil ?? 'load' });
+            readObserved = async () => page.url();
             break;
           }
           case 'click': {
@@ -270,20 +294,26 @@ export async function runTest(params: EngineRunParams): Promise<EngineRunResult>
           }
           case 'fill': {
             const l = await resolveLocator(page, step.locator, step.fallbacks);
-            await l.fill(t(step.value));
+            const value = t(step.value);
+            details.data = { value: sanitize(value, secretValues).slice(0, 500) };
+            await l.fill(value);
             break;
           }
           case 'selectOption': {
             const l = await resolveLocator(page, step.locator, step.fallbacks);
-            await l.selectOption(t(step.value));
+            const value = t(step.value);
+            details.data = { value: sanitize(value, secretValues).slice(0, 500) };
+            await l.selectOption(value);
             break;
           }
           case 'check': {
             const l = await resolveLocator(page, step.locator, step.fallbacks);
+            details.data = { action: step.checked ? 'check' : 'uncheck' };
             if (step.checked) await l.check(); else await l.uncheck();
             break;
           }
           case 'press': {
+            details.data = { key: step.key };
             if (step.locator && step.locator.value) {
               const l = await resolveLocator(page, step.locator, step.fallbacks);
               await l.press(step.key);
@@ -293,6 +323,7 @@ export async function runTest(params: EngineRunParams): Promise<EngineRunResult>
             break;
           }
           case 'waitFor': {
+            details.expected = step.value ? sanitize(t(step.value), secretValues).slice(0, 500) : step.expectation;
             if (step.locator && step.locator.value) {
               const l = await resolveLocator(page, step.locator, step.fallbacks);
               const state = step.expectation === 'hidden' ? 'hidden'
@@ -302,16 +333,48 @@ export async function runTest(params: EngineRunParams): Promise<EngineRunResult>
               if (step.expectation === 'enabled') await exp(l).toBeEnabled();
               if (step.expectation === 'disabled') await exp(l).toBeDisabled();
               if (step.expectation === 'text' && step.value != null) await exp(l).toContainText(t(step.value));
+              readObserved = async () => {
+                const count = await l.count();
+                if (step.expectation === 'text') return (await l.innerText({ timeout: 500 })).trim().slice(0, 1500);
+                return `${step.expectation} (${count} match${count === 1 ? '' : 'es'})`;
+              };
             } else if (step.expectation === 'url') {
               await page.waitForURL(t(step.value ?? ''), { timeout: step.timeoutMs ?? application.defaultTimeoutMs });
+              readObserved = async () => page.url();
             } else {
               await page.waitForLoadState('load');
+              readObserved = async () => page.url();
             }
             break;
           }
           case 'assert': {
             const expected = t(step.expected);
+            details.expected = sanitize(expected, secretValues).slice(0, 1500);
             const loc = step.locator && step.locator.value ? await resolveLocator(page, step.locator, step.fallbacks) : undefined;
+            const readActual = async (): Promise<string> => {
+              switch (step.assertion) {
+                case 'url': return page.url();
+                case 'visible': {
+                  const count = loc ? await loc.count() : 0;
+                  const text = loc && count > 0 ? (await loc.first().innerText({ timeout: 500 }).catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 800) : '';
+                  return `visible (${count} match${count === 1 ? '' : 'es'})${text ? `: ${text}` : ''}`;
+                }
+                case 'hidden': {
+                  const count = loc ? await loc.count() : 0;
+                  return `hidden (${count} match${count === 1 ? '' : 'es'})`;
+                }
+                case 'enabled': return 'enabled';
+                case 'text':
+                case 'containsText': {
+                  const text = await loc!.innerText({ timeout: 500 }).catch(async () => (await loc!.textContent({ timeout: 500 })) ?? '');
+                  return text.replace(/\s+/g, ' ').trim().slice(0, 1500);
+                }
+                case 'value': return (await loc!.inputValue({ timeout: 500 })).slice(0, 1500);
+                case 'attribute': return String((await loc!.getAttribute(step.attribute ?? 'value', { timeout: 500 })) ?? '');
+                case 'count': return String(await toPlaywrightLocator(page, step.locator!).count());
+              }
+            };
+            readObserved = readActual;
             switch (step.assertion) {
               case 'url': await exp(page).toHaveURL(expected); break;
               case 'visible': await exp(loc!).toBeVisible(); break;
@@ -361,10 +424,19 @@ export async function runTest(params: EngineRunParams): Promise<EngineRunResult>
             else value = (await l.getAttribute(step.attribute ?? 'value')) ?? '';
             ctx.vars[step.variable] = value.trim();
             ctx.steps[step.id] = value.trim();
+            details.data = {
+              variable: step.variable,
+              source: step.extract,
+              value: sanitize(value.trim(), secretValues).slice(0, 1500),
+            };
+            readObserved = async () => value.trim();
             break;
           }
           case 'setVariable': {
-            ctx.vars[step.name] = t(step.value);
+            const value = t(step.value);
+            ctx.vars[step.name] = value;
+            details.data = { variable: step.name, value: sanitize(value, secretValues).slice(0, 1500) };
+            readObserved = async () => value;
             break;
           }
           case 'screenshot': {
@@ -372,15 +444,19 @@ export async function runTest(params: EngineRunParams): Promise<EngineRunResult>
             const file = path.join(artifactDir, `${safeName}.png`);
             await page.screenshot({ path: file, fullPage: Boolean(step.fullPage), animations: 'disabled' });
             artifacts.push(path.basename(file));
+            details.data = { name: path.basename(file), fullPage: String(Boolean(step.fullPage)) };
+            details.observed = `Saved ${path.basename(file)}`;
             break;
           }
           case 'wait': {
+            details.data = { ms: String(step.ms) };
             await page.waitForTimeout(step.ms);
             break;
           }
           case 'subFlow': {
             const flow = flows[step.testId];
             if (!flow) throw new Error(`Flow not found: ${step.testId}`);
+            details.data = { flow: flow.name };
             log(`  ↳ flow: ${flow.name}`);
             await executeSteps(flow.steps, `${prefix}${step.id}`);
             break;
@@ -393,27 +469,78 @@ export async function runTest(params: EngineRunParams): Promise<EngineRunResult>
               headers,
               data: step.body ? t(step.body) : undefined,
             });
+            const bodyText = await res.text();
+            ctx.steps[step.id] = bodyText;
+            const expectedStatus = step.expectStatus != null ? String(step.expectStatus) : '2xx/3xx (ok)';
+            const statusOk = step.expectStatus != null ? res.status() === step.expectStatus : res.ok();
+            details.expected = expectedStatus;
+            details.observed = `HTTP ${res.status()}`;
+            details.checks = [{ label: 'HTTP status', expected: expectedStatus, actual: String(res.status()), passed: statusOk }];
+            details.data = {
+              method: step.method,
+              url: sanitize(url, secretValues).slice(0, 500),
+              requestBody: sanitize(step.body ? t(step.body) : '', secretValues).slice(0, 2000),
+              responseBody: sanitize(bodyText, secretValues).slice(0, 3000),
+            };
             if (step.expectStatus != null) expect(res.status()).toBe(step.expectStatus);
             else expect(res.ok()).toBeTruthy();
-            ctx.steps[step.id] = await res.text();
             break;
           }
         }
 
+        let observed: string | undefined;
+        if (readObserved) {
+          try { observed = sanitize(await readObserved(), secretValues).slice(0, 2000); } catch { /* evidence is best-effort */ }
+          if (observed !== undefined) {
+            details.observed = observed;
+            if (step.type === 'assert') {
+              details.checks = [{ label: step.assertion, expected: details.expected, actual: observed, passed: true }];
+            } else if (step.type === 'waitFor' && !details.checks) {
+              details.checks = [{ label: `waitFor:${step.expectation}`, expected: details.expected, actual: observed, passed: true }];
+            }
+          }
+        }
+        if (detailed) {
+          const info = await capturePageInfo(page);
+          details.url = info.url;
+          details.title = info.title;
+          details.pageText = info.pageText;
+        }
+        const passedShot = detailed ? await screenshot(`step-${stepResults.length + 1}`) : undefined;
+
         stepResults.push({
           stepId, type: step.type, description, status: 'passed',
           durationMs: Date.now() - start,
+          screenshot: passedShot,
           variables: Object.keys(ctx.vars).length ? { ...ctx.vars } : undefined,
+          ...(detailed ? { details } : {}),
         });
         log(`  ✓ ${Date.now() - start}ms`);
       } catch (err) {
         const isCancelled = err instanceof Error && err.message.includes('__CANCELLED__');
         let message = isCancelled ? 'Run cancelled' : sanitize(err instanceof Error ? err.message : String(err), secretValues);
         if (message.length > 2000) message = message.slice(0, 2000) + '…';
+        if (detailed) {
+          if (readObserved) {
+            try {
+              const observed = sanitize(await readObserved(), secretValues).slice(0, 2000);
+              details.observed = observed;
+              details.checks = [{
+                label: step.type === 'assert' ? step.assertion : step.type,
+                expected: details.expected, actual: observed, passed: false,
+              }];
+            } catch { /* best-effort */ }
+          }
+          const info = await capturePageInfo(page).catch(() => ({} as StepDetail));
+          details.url = info.url;
+          details.title = info.title;
+          details.pageText = info.pageText;
+        }
         const shot = await screenshot(`fail-${stepResults.length + 1}`);
         stepResults.push({
           stepId, type: step.type, description, status: isCancelled ? 'skipped' : 'failed',
           durationMs: Date.now() - start, error: message, screenshot: shot,
+          ...(detailed ? { details } : {}),
         });
         log(`  ✗ ${message}`);
         anyStepFailed = true;

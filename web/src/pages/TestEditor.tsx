@@ -51,7 +51,7 @@ export function TestEditorPage({ id, navigate }: { id: string; navigate: (path: 
       const saved = await api.updateTest(test.id, {
         name: test.name.trim(), description: test.description, applicationId: test.applicationId,
         steps: test.steps, variables: test.variables, timeoutMs: test.timeoutMs,
-        retries: test.retries, tags: test.tags, isFlow: test.isFlow,
+        retries: test.retries, tags: test.tags, isFlow: test.isFlow, detailedReport: test.detailedReport,
       });
       setTest(saved);
       setDirty(false);
@@ -245,6 +245,12 @@ export function TestEditorPage({ id, navigate }: { id: string; navigate: (path: 
             <label className="checkbox-row" title="Flows are reusable step sequences (e.g. login) that run inside other tests">
               <input type="checkbox" checked={test.isFlow} onChange={(e) => patch({ isFlow: e.target.checked })} /> Reusable flow (not a standalone test)
             </label>
+            <div className="field">
+              <label className="checkbox-row" title="Capture a screenshot and observed values (URL, page text, assertion actual values, extracted data, API responses) after every step. Off by default to keep runs fast and small.">
+                <input type="checkbox" checked={test.detailedReport} onChange={(e) => patch({ detailedReport: e.target.checked })} /> Detailed report — screenshot every step &amp; capture evidence
+              </label>
+              <div className="hint">Off by default for speed and storage. When on, each step keeps its own screenshot plus expected/actual values, displayed text and extracted data in the run page and PDF report.</div>
+            </div>
           </div>
 
           <div className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

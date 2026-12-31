@@ -60,7 +60,7 @@ const TEST_COLUMNS: Record<string, string> = {
   name: 'name', description: 'description', applicationId: 'application_id',
   mode: 'mode', prompt: 'prompt', maxSteps: 'max_steps',
   steps: 'steps_json', variables: 'variables_json', timeoutMs: 'timeout_ms',
-  retries: 'retries', tags: 'tags_json', isFlow: 'is_flow',
+  retries: 'retries', tags: 'tags_json', isFlow: 'is_flow', detailedReport: 'detailed_report',
 };
 
 /** Build the LLM config from saved settings; an optional API key override is used by the connection test. */
@@ -118,6 +118,7 @@ const TestInput = z.object({
   retries: z.number().int().min(0).max(5).default(0),
   tags: z.array(z.string()).default([]),
   isFlow: z.boolean().default(false),
+  detailedReport: z.boolean().default(false),
 });
 
 function validateTestDefinition(test: Pick<E2ETest, 'mode' | 'prompt' | 'isFlow' | 'maxSteps'>): void {
@@ -284,11 +285,11 @@ app.post('/api/tests', async (req, reply) => {
   const timeoutMs = data.timeoutMs ?? (data.mode === 'ai' ? 180_000 : 60_000);
   const id = uid(), ts = now();
   exec(`INSERT INTO tests (id, name, description, application_id, mode, prompt, max_steps, steps_json, variables_json,
-        timeout_ms, retries, tags_json, is_flow, version, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+        timeout_ms, retries, tags_json, is_flow, detailed_report, version, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
     id, data.name, data.description, data.applicationId, data.mode, data.mode === 'ai' ? data.prompt.trim() : '',
     data.maxSteps, JSON.stringify(steps), JSON.stringify(data.variables), timeoutMs, data.retries,
-    JSON.stringify(data.tags), data.isFlow ? 1 : 0, ts, ts);
+    JSON.stringify(data.tags), data.isFlow ? 1 : 0, data.detailedReport ? 1 : 0, ts, ts);
   return reply.code(201).send(rowToTest(row('SELECT * FROM tests WHERE id = ?', id)!));
 });
 
@@ -323,12 +324,12 @@ app.post('/api/tests/:id/duplicate', async (req, reply) => {
   if (!orig) throw httpError(404, 'Test not found');
   const newId = uid(), ts = now();
   exec(`INSERT INTO tests (id, name, description, application_id, mode, prompt, max_steps, steps_json, variables_json,
-        timeout_ms, retries, tags_json, is_flow, version, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+        timeout_ms, retries, tags_json, is_flow, detailed_report, version, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
     newId, `${String(orig.name)} (copy)`, String(orig.description), String(orig.application_id),
     String(orig.mode ?? 'manual'), String(orig.prompt ?? ''), Number(orig.max_steps) || 20,
     String(orig.steps_json), String(orig.variables_json), Number(orig.timeout_ms),
-    Number(orig.retries), String(orig.tags_json), Number(orig.is_flow), ts, ts);
+    Number(orig.retries), String(orig.tags_json), Number(orig.is_flow), Number(orig.detailed_report ?? 0), ts, ts);
   return reply.code(201).send(rowToTest(row('SELECT * FROM tests WHERE id = ?', newId)!));
 });
 

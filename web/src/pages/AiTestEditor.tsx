@@ -59,7 +59,7 @@ export function AiTestEditor({ test, apps, navigate }: { test: E2ETest; apps: Ap
       const saved = await api.updateTest(form.id, {
         name: form.name.trim(), description: form.description, applicationId: form.applicationId,
         mode: 'ai', prompt: form.prompt.trim(), maxSteps: form.maxSteps, isFlow: false,
-        timeoutMs: form.timeoutMs, retries: form.retries, tags: form.tags,
+        timeoutMs: form.timeoutMs, retries: form.retries, tags: form.tags, detailedReport: form.detailedReport,
       });
       setForm({ ...saved, prompt: saved.prompt });
       setDirty(false);
@@ -233,6 +233,12 @@ export function AiTestEditor({ test, apps, navigate }: { test: E2ETest; apps: Ap
                 <label className="label">Tags <span className="optional">· commas</span></label>
                 <input className="input" value={form.tags.join(', ')} onChange={(e) => patch({ tags: e.target.value.split(',').map((t) => t.trim()).filter(Boolean) })} placeholder="smoke, ai" />
               </div>
+            </div>
+            <div className="field">
+              <label className="checkbox-row" title="Capture a screenshot and observed values (URL, title, visible page text, AI plan/summary) after every AI action. Off by default to keep runs fast and small.">
+                <input type="checkbox" checked={form.detailedReport} onChange={(e) => patch({ detailedReport: e.target.checked })} /> Detailed report — screenshot every action &amp; capture evidence
+              </label>
+              <div className="hint">When on, every AI action keeps a screenshot plus the page URL, visible text and plan/summary in the run page and PDF report.</div>
             </div>
             {app?.setupTestId && (
               <div className="info-box amber">

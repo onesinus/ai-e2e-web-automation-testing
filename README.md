@@ -284,6 +284,7 @@ If a form login times out, the run fails with the Playwright error and a trace/s
 - **Artifacts** live in `data/artifacts/<runId>/`:
   - manual: screenshots from *Screenshot* steps, failure screenshots (`fail-<n>.png`, `fatal-error.png`), and `trace.zip` when a run fails;
   - AI: `ai-final.png` on pass, `ai-fail.png` / `fatal-error.png` and `trace.zip` on failure.
+- **Detailed report (opt-in)**: enable **Detailed report — screenshot every step & capture evidence** in a manual or AI test's settings (field `detailedReport`, default `false`), or start a one-off detailed run from the run page with **Run with details** / `POST /runs { "testId": "...", "overrides": { "detailedReport": true } }`. When enabled, every step/AI action saves its own screenshot (`step-<n>.png` / `ai-step-<n>.png`) plus structured evidence: page URL and title, visible page text, expected vs actual values for assertions and waits, extracted/set variables, API response status and body, and the AI action plan/summary. These details appear under each step in the run page and in the PDF report. It is off by default so normal runs stay fast and small.
 - **Trace Viewer**: click **Open trace viewer** on a failed run (spawns `npx playwright show-trace`), or run it manually:
   ```powershell
   npx playwright show-trace data/artifacts/<runId>/trace.zip
@@ -316,11 +317,12 @@ All endpoints are under `http://127.0.0.1:4173/api`:
   "maxSteps": 12,        // 1–50, default 20
   "timeoutMs": 180000,   // overall budget, default 180s for AI tests (60s for manual)
   "retries": 0,
-  "tags": ["ai", "checkout"]
+  "tags": ["ai", "checkout"],
+  "detailedReport": false  // true = screenshot every action + capture observed page data
 }
 ```
 
-Then start it with `POST /runs { "testId": "<test id>" }` and poll `GET /runs/:id` for live steps, logs and artifacts.
+Then start it with `POST /runs { "testId": "<test id>" }` and poll `GET /runs/:id` for live steps, logs and artifacts. Add `"overrides": { "detailedReport": true }` to capture the full per-step evidence for just that run.
 
 ---
 

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright';
-import type { Application, StepResult } from '../shared/schema.ts';
+import type { Application, StepDetail, StepResult } from '../shared/schema.ts';
 import { interpolate, resolveBaseUrl, sanitize, type VariableContext } from './variables.ts';
 import { chatCompletion, validateLlmConfig, type LlmConfig } from './llm.ts';
 import { createBrowserSession, type EngineRunParams, type EngineRunResult } from './runner.ts';
@@ -469,6 +469,7 @@ function attachPageLogs(page: Page, log: (line: string) => void, seen: WeakSet<P
  */
 export async function runAiTest(params: AiRunParams): Promise<EngineRunResult> {
   const { test, application, auth, basicPassword, formUsername, formPassword, secrets, llm, artifactDir, onLog, onProgress, signal } = params;
+  const detailed = params.detailed === true;
   fs.mkdirSync(artifactDir, { recursive: true });
 
   const logs: string[] = [];
@@ -523,13 +524,50 @@ export async function runAiTest(params: AiRunParams): Promise<EngineRunResult> {
     return pages[pages.length - 1];
   };
 
-  const textResult = (description: string, status: StepResult['status'], durationMs: number, error?: string): StepResult => ({
+  const capturePageInfo = async (page: Page | undefined): Promise<StepDetail> => {
+    if (!page || page.isClosed()) return {};
+    try {
+      const text = await page.evaluate(() => {
+        const root = (document.querySelector('main') || document.body) as HTMLElement | null;
+        return String(root?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 2500);
+      }).catch(() => '');
+      return {
+        url: sanitize(page.url(), secretValues).slice(0, 500),
+        title: sanitize(await page.title().catch(() => ''), secretValues).slice(0, 300),
+        pageText: sanitize(text, secretValues),
+      };
+    } catch {
+      return {};
+    }
+  };
+
+  const captureAiStepShot = async (page: Page | undefined, index: number): Promise<string | undefined> => {
+    if (!detailed || !page || page.isClosed()) return undefined;
+    try {
+      const name = `ai-step-${index}.png`;
+      await page.screenshot({ path: path.join(artifactDir, name), fullPage: false, animations: 'disabled' });
+      artifacts.push(name);
+      return name;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const textResult = (
+    description: string,
+    status: StepResult['status'],
+    durationMs: number,
+    error?: string,
+    extra?: { details?: StepDetail; screenshot?: string },
+  ): StepResult => ({
     stepId: `ai-${stepResults.length + 1}`,
     type: 'ai',
     description,
     status,
     durationMs,
     ...(error ? { error } : {}),
+    ...(detailed && extra?.details ? { details: extra.details } : {}),
+    ...(extra?.screenshot ? { screenshot: extra.screenshot } : {}),
   });
 
   try {
@@ -613,7 +651,20 @@ export async function runAiTest(params: AiRunParams): Promise<EngineRunResult> {
         const desc = `Finish — ${passed ? 'goal achieved' : 'goal not achieved'}: ${summary}`;
         log(`▶ Finish — ${passed ? 'goal achieved' : 'goal not achieved'}`);
         log(passed ? `  ✓ ${summary}` : `  ✗ ${summary}`);
-        stepResults.push(textResult(desc, passed ? 'passed' : 'failed', Date.now() - llmStart, passed ? undefined : summary));
+        const afterPage = latestPage();
+        const info = detailed ? await capturePageInfo(afterPage) : undefined;
+        const shot = detailed ? await captureAiStepShot(afterPage, stepResults.length + 1) : undefined;
+        const details: StepDetail = {
+          ...info,
+          observed: summary,
+          checks: [{
+            label: 'Goal result',
+            expected: passed ? 'Goal achieved' : 'Goal not achieved',
+            actual: summary,
+            passed,
+          }],
+        };
+        stepResults.push(textResult(desc, passed ? 'passed' : 'failed', Date.now() - llmStart, passed ? undefined : summary, { details, screenshot: shot }));
         if (!passed) fatalError = `AI could not complete the goal: ${summary}`;
         handledFinish = true;
         emitProgress();
@@ -627,7 +678,14 @@ export async function runAiTest(params: AiRunParams): Promise<EngineRunResult> {
       try {
         await executeAiAction(page, decision, ctx, application);
         const duration = Date.now() - start;
-        const result = textResult(actionDesc, 'passed', duration);
+        const afterPage = latestPage();
+        const info = detailed ? await capturePageInfo(afterPage) : undefined;
+        const shot = detailed ? await captureAiStepShot(afterPage, stepResults.length + 1) : undefined;
+        const data: Record<string, string> = { action: decision.action };
+        if (decision.thought) data.plan = sanitize(decision.thought, secretValues).slice(0, 1000);
+        if (decision.ref) data.ref = decision.ref;
+        const details: StepDetail = { ...info, observed: `${actionDesc} — executed`, data, };
+        const result = textResult(actionDesc, 'passed', duration, undefined, { details, screenshot: shot });
         stepResults.push(result);
         history.push(`Step ${step}: ${actionDesc} → OK (${duration}ms).`);
         log(`  ✓ ${duration}ms`);
@@ -635,7 +693,16 @@ export async function runAiTest(params: AiRunParams): Promise<EngineRunResult> {
         const duration = Date.now() - start;
         const cancelled = err instanceof Error && err.message.includes('__CANCELLED__');
         const message = cancelled ? 'Run cancelled' : sanitize(err instanceof Error ? err.message : String(err), secretValues).slice(0, 1500);
-        stepResults.push(textResult(actionDesc, cancelled ? 'skipped' : 'failed', duration, message));
+        const afterPage = latestPage();
+        const info = detailed ? await capturePageInfo(afterPage) : undefined;
+        const shot = detailed ? await captureAiStepShot(afterPage, stepResults.length + 1) : undefined;
+        const details: StepDetail = {
+          ...info,
+          observed: `Action failed: ${message}`,
+          data: { action: decision.action },
+          checks: [{ label: actionDesc, actual: message, passed: false }],
+        };
+        stepResults.push(textResult(actionDesc, cancelled ? 'skipped' : 'failed', duration, message, { details, screenshot: shot }));
         history.push(`Step ${step}: ${actionDesc} → FAILED: ${message}`);
         log(`  ✗ ${message}`);
         if (cancelled) throw err;

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
-import type { Run } from '../shared/schema.ts';
+import type { Run, StepResult } from '../shared/schema.ts';
 import { STEP_LABELS, summarizeStep } from '../shared/schema.ts';
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -134,6 +134,18 @@ const BASE_CSS = `
   .step-desc { flex: 1; font-weight: 600; color: #0f172a; }
   .step-dur { color: #64748b; font-size: 8.8pt; font-family: 'Cascadia Code', Consolas, monospace; }
   .step-error { color: #be123c; font-size: 9pt; margin-top: 4px; white-space: pre-wrap; word-break: break-word; }
+  .detail { margin-top: 7px; border-top: 1px dashed #e2e8f0; padding-top: 6px; font-size: 9pt; }
+  .detail-line { margin: 2px 0; word-break: break-word; }
+  .detail-line .k { color: #64748b; font-weight: 600; }
+  .detail-mono { font-family: 'Cascadia Code', Consolas, monospace; font-size: 8.4pt; }
+  .detail-text { font-family: 'Cascadia Code', Consolas, monospace; font-size: 8.2pt; background: #f8fafc;
+    border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 8px; margin-top: 3px;
+    white-space: pre-wrap; word-break: break-word; }
+  table.checks { width: 100%; border-collapse: collapse; margin-top: 5px; }
+  table.checks th { text-align: left; font-size: 7.6pt; text-transform: uppercase; letter-spacing: 0.04em;
+    color: #64748b; border-bottom: 1px solid #e2e8f0; padding: 4px 5px; }
+  table.checks td { padding: 4px 5px; border-bottom: 1px solid #f1f5f9; font-size: 8.6pt; vertical-align: top;
+    word-break: break-word; }
   .shot { display: block; max-width: 100%; max-height: 300px; margin-top: 7px; border: 1px solid #cbd5e1;
     border-radius: 6px; object-fit: contain; }
   .gallery { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
@@ -208,6 +220,39 @@ function testDefinitionHtml(run: Run): string {
   `;
 }
 
+function stepDetailHtml(step: StepResult): string {
+  const d = step.details;
+  if (!d) return '';
+  const parts: string[] = [];
+  if (d.url || d.title) {
+    parts.push(`<div class="detail-line"><span class="k">Page:</span> ${esc(d.title || '(no title)')} · <span class="detail-mono">${esc(d.url || '')}</span></div>`);
+  }
+  if (d.expected && !d.checks?.length) {
+    parts.push(`<div class="detail-line"><span class="k">Expected:</span> ${esc(d.expected)}</div>`);
+  }
+  if (d.observed) {
+    parts.push(`<div class="detail-line"><span class="k">Observed:</span> ${esc(d.observed)}</div>`);
+  }
+  if (d.checks?.length) {
+    const rows = d.checks.map((c) => `
+      <tr>
+        <td>${esc(c.label)}</td>
+        <td class="detail-mono">${esc(c.expected ?? '—')}</td>
+        <td class="detail-mono">${esc(c.actual ?? '—')}</td>
+        <td>${c.passed === true ? '<span class="badge passed">pass</span>' : c.passed === false ? '<span class="badge failed">fail</span>' : '—'}</td>
+      </tr>`).join('');
+    parts.push(`<table class="checks"><thead><tr><th>Check</th><th>Expected</th><th>Actual</th><th>Result</th></tr></thead><tbody>${rows}</tbody></table>`);
+  }
+  const dataEntries = Object.entries(d.data ?? {}).filter(([, v]) => v !== '');
+  if (dataEntries.length) {
+    parts.push(dataEntries.map(([k, v]) => `<div class="detail-line"><span class="k">${esc(k)}:</span> <span class="detail-mono">${esc(v)}</span></div>`).join(''));
+  }
+  if (d.pageText) {
+    parts.push(`<div class="detail-line"><span class="k">Visible page text:</span></div><div class="detail-text">${esc(d.pageText)}</div>`);
+  }
+  return parts.length ? `<div class="detail">${parts.join('')}</div>` : '';
+}
+
 export function buildRunReportHtml(run: Run, artifactsDir: string): string {
   const generatedAt = formatTime(new Date().toISOString());
   const isAi = run.testSnapshot?.mode === 'ai';
@@ -232,6 +277,7 @@ export function buildRunReportHtml(run: Run, artifactsDir: string): string {
             <span class="step-dur">${esc(formatDuration(step.durationMs))}</span>
           </div>
           ${step.error ? `<div class="step-error">${esc(step.error)}</div>` : ''}
+          ${stepDetailHtml(step)}
           ${shot ? `<img class="shot" src="${shot}" alt="Step ${i + 1} screenshot" />` : ''}
         </div>
       `;
@@ -286,6 +332,7 @@ export function buildRunReportHtml(run: Run, artifactsDir: string): string {
       <tr><td class="k">Application</td><td>${esc(run.applicationName)}</td><td class="k">Trigger</td><td>${esc(run.trigger)}</td></tr>
       <tr><td class="k">Started</td><td>${esc(formatTime(run.startedAt))}</td><td class="k">Finished</td><td>${esc(formatTime(run.finishedAt))}</td></tr>
       <tr><td class="k">Test version</td><td class="mono">v${esc(run.testVersion)}</td><td class="k">Step results</td><td>${passedSteps} passed · ${failedSteps} failed · ${skippedSteps} skipped</td></tr>
+      <tr><td class="k">Detailed evidence</td><td colspan="3">${run.testSnapshot?.detailedReport || run.stepResults.some((s) => s.details) ? 'On — per-step screenshots and observed values captured' : 'Off — enable Detailed report on the test (or run with details)'}</td></tr>
       ${run.testSnapshot?.description ? `<tr><td class="k">Test description</td><td colspan="3">${esc(run.testSnapshot.description)}</td></tr>` : ''}
       ${trace ? `<tr><td class="k">Trace</td><td colspan="3" class="mono">${esc(trace)} (open in Playwright Trace Viewer from the app)</td></tr>` : ''}
     </table>
