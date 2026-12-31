@@ -20,5 +20,5 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
           repository: onesinus/ai-e2e-web-automation-testing
-          short-description: "Local-first E2E testing workbench for web apps: visual manual tests + LLM-driven AI prompt tests powered by Playwright."
+          short-description: "Local-first E2E test workbench: visual manual tests + LLM-driven AI tests with Playwright."
           readme-filepath: ./DOCKERHUB_README.md
